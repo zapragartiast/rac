@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Verify go.mod is tidy
+        run: go mod tidy -diff
+      - name: Install tools
+        run: make tools
+      - name: Lint
+        run: make lint
+      - name: Nil analysis
+        run: make nilaway
+      - name: Test with race detector
+        run: make test
+      - name: Validate examples
+        run: |
+          make build
+          for f in examples/*.rcp; do ./bin/rcp validate --no-color "$f"; done

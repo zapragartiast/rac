@@ -1,0 +1,37 @@
+Error: Invalid Recipe name
+
+  on recipe-header.rcp line 1, in recipe "Demo_App":
+   1: recipe "Demo_App" {
+
+"Demo_App" must be lowercase letters, digits and '-', starting with a letter.
+
+Error: Invalid Recipe version
+
+  on recipe-header.rcp line 2, in recipe "Demo_App":
+   2:   version = "1.0"
+
+"1.0" is not a semantic version. A Recipe's own version is exact, such as "1.0.0".
+
+Error: Invalid hostname
+
+  on recipe-header.rcp line 5, in recipe "Demo_App":
+   5:     hostname = "App.Example"
+
+"App.Example" is not a fully qualified lowercase hostname, such as "app.example.com".
+
+Error: Invalid server size
+
+  on recipe-header.rcp line 11, in recipe "Demo_App":
+  11:     size     = "large"
+
+"large" is not an abstract size. Use "<n>cpu-<n>gb", such as "4cpu-8gb", or set a provider-specific
+type.
+
+Error: Floating version
+
+  on recipe-header.rcp line 15, in recipe "Demo_App":
+  15:       version = "*"
+
+os version "*" is not allowed. Write a constraint such as "22" or "~> 18.1"; the exact version is
+pinned in recipe.lock.
+

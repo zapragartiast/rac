@@ -1,0 +1,7 @@
+Error: Unsupported block type
+
+  on unknown-block.rcp line 17, in recipe "demo":
+  17:   database "postgresql" {
+
+Blocks of type "database" are not expected here.
+

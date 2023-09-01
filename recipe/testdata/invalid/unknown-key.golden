@@ -1,0 +1,7 @@
+Error: Unsupported argument
+
+  on unknown-key.rcp line 19, in recipe "demo":
+  19:     tier    = "gold"
+
+An argument named "tier" is not expected here.
+

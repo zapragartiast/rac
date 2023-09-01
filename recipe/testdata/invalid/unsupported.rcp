@@ -1,0 +1,31 @@
+recipe "demo" {
+  version = "1.0.0"
+
+  server {
+    provider = "hetzner"
+    size     = "2cpu-4gb"
+
+    os {
+      name    = "ubuntu"
+      version = "24.04"
+    }
+  }
+
+  runtime "python" {
+    version = "3.13"
+  }
+
+  service "grafana" {
+    version = "12"
+  }
+
+  application "app" {
+    cuisine    = "django@1.0"
+    repository = "git@example.com:company/app.git"
+    ref        = "main"
+  }
+
+  reconcile {
+    mode = "safe"
+  }
+}

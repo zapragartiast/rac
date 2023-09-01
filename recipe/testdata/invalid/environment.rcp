@@ -1,0 +1,34 @@
+recipe "demo" {
+  version = "1.0.0"
+
+  server {
+    provider = "hetzner"
+    size     = "2cpu-4gb"
+
+    os {
+      name    = "ubuntu"
+      version = "24.04"
+    }
+  }
+
+  runtime "node" {
+    version = "22"
+  }
+  application "app" {
+    repository = "git@example.com:company/app.git"
+    ref        = "main"
+
+    process "web" {
+      command = "node server.js"
+      port    = 3000
+    }
+
+    environment = {
+      DB_PASSWORD  = "s3cret"
+      DATABASE_URL = "postgres://app:s3cret@db.internal/app"
+      CACHE_URL    = datastore.redis.url
+      API_TOKEN    = secret("production/app/api token")
+      HOME_DIR     = env("HOME")
+    }
+  }
+}

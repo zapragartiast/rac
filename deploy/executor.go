@@ -1,0 +1,222 @@
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"radiant/rac/backend/tofu"
+	"radiant/rac/model"
+	"radiant/rac/plan"
+	"radiant/rac/state"
+)
+
+// ErrIncomplete means the run stopped at a phase this build cannot execute
+// yet. Everything before it was applied and recorded.
+var ErrIncomplete = errors.New("deployment incomplete")
+
+// Executor runs approved plans.
+type Executor struct {
+	Store *state.Store
+	// WorkDir is the .rac directory; workspaces are rendered below it.
+	WorkDir string
+	// Runner returns the runner for an infrastructure backend.
+	Runner func(backend string) (tofu.Runner, error)
+	// DeployKey is the public deploy key.
+	DeployKey string
+	// Owner identifies this run in the deployment lease.
+	Owner    string
+	LeaseTTL time.Duration
+	Now      func() time.Time
+	Getenv   func(string) string
+	// Log receives progress lines.
+	Log io.Writer
+}
+
+// PhaseResult is what happened to one phase.
+type PhaseResult struct {
+	Phase  plan.Phase
+	Status string // applied, unchanged, not run
+	Detail string
+}
+
+// Report is the outcome of a run.
+type Report struct {
+	Phases   []PhaseResult
+	Complete bool
+}
+
+// Run executes the plan phase by phase. Each phase is a checkpoint: a failed
+// run records where it stopped and the next run converges from there, since
+// every backend operation is idempotent.
+func (e *Executor) Run(ctx context.Context, ap *ApprovedPlan) (*Report, error) {
+	p := ap.plan
+	name := p.Recipe.Name
+	if err := e.Store.Acquire(ctx, name, e.Owner, e.Now(), e.LeaseTTL); err != nil {
+		return nil, err
+	}
+	defer func() { _ = e.Store.Release(context.WithoutCancel(ctx), name, e.Owner) }()
+
+	report := &Report{}
+	for i, ph := range p.Phases {
+		var (
+			res PhaseResult
+			err error
+		)
+		switch ph.Stage {
+		case plan.StageInfrastructure:
+			res, err = e.infrastructure(ctx, ap, ph)
+		case plan.StageWaitForHost, plan.StageHostStack, plan.StageTLS, plan.StageApplication, plan.StageEvaluate:
+			for _, rest := range p.Phases[i:] {
+				report.Phases = append(report.Phases, PhaseResult{Phase: rest, Status: "not run"})
+			}
+			return report, fmt.Errorf("%w: phase %d (%s) is not implemented in this build of rcp", ErrIncomplete, ph.Number, ph.Name)
+		}
+		report.Phases = append(report.Phases, res)
+		if err != nil {
+			return report, fmt.Errorf("phase %d (%s): %w", ph.Number, ph.Name, err)
+		}
+	}
+	report.Complete = true
+	return report, e.Store.RecordApplied(ctx, state.Applied{
+		Recipe: name, Version: p.Recipe.Version, LockDigest: p.LockDigest, Model: p.Desired, AppliedAt: e.Now(),
+	})
+}
+
+func (e *Executor) logf(format string, args ...any) {
+	if e.Log != nil {
+		_, _ = fmt.Fprintf(e.Log, format+"\n", args...)
+	}
+}
+
+// infrastructure renders the OpenTofu workspace, plans, checks the plan
+// against the approved changes, applies, and stores the outputs.
+func (e *Executor) infrastructure(ctx context.Context, ap *ApprovedPlan, ph plan.Phase) (PhaseResult, error) {
+	p := ap.plan
+	res := PhaseResult{Phase: ph}
+	var resources []model.Resource
+	for _, r := range p.Desired.Resources {
+		if plan.StageOf(r.Kind) == plan.StageInfrastructure {
+			resources = append(resources, r)
+		}
+	}
+	ws, err := tofu.Render(resources, tofu.Inputs{Recipe: p.Recipe.Name, DeployKey: e.DeployKey})
+	if err != nil {
+		return res, err
+	}
+	for _, v := range ws.Env {
+		if e.Getenv(v) == "" {
+			return res, fmt.Errorf("%s is not set; the provider needs it to authenticate", v)
+		}
+	}
+
+	dir := filepath.Join(e.WorkDir, "workspaces", "infra-"+ph.Backend)
+	if err := writeIfChanged(filepath.Join(dir, "main.tf.json"), ws.JSON); err != nil {
+		return res, err
+	}
+	rec := state.PhaseRecord{
+		Deployment: p.Recipe.Name, Phase: ph.Name, Backend: ph.Backend,
+		InputDigest: digest(ws.JSON), Status: state.PhaseRunning, StartedAt: e.Now(),
+	}
+	if err := e.Store.RecordPhase(ctx, rec); err != nil {
+		return res, err
+	}
+	fail := func(err error) (PhaseResult, error) {
+		rec.Status, rec.Detail, rec.FinishedAt = state.PhaseFailed, err.Error(), e.Now()
+		_ = e.Store.RecordPhase(context.WithoutCancel(ctx), rec)
+		return res, err
+	}
+
+	runner, err := e.Runner(ph.Backend)
+	if err != nil {
+		return fail(err)
+	}
+	e.logf("Phase %d  %s (%s): init", ph.Number, ph.Name, ph.Backend)
+	if err := runner.Init(ctx, dir); err != nil {
+		return fail(err)
+	}
+	e.logf("Phase %d  %s (%s): plan", ph.Number, ph.Name, ph.Backend)
+	changed, err := runner.Plan(ctx, dir)
+	if err != nil {
+		return fail(err)
+	}
+	if changed {
+		planned, err := runner.Show(ctx, dir)
+		if err != nil {
+			return fail(err)
+		}
+		if err := tofu.CheckDeletes(planned, ws.Owners, ap.deletable); err != nil {
+			return fail(err)
+		}
+		e.logf("Phase %d  %s (%s): apply", ph.Number, ph.Name, ph.Backend)
+		if err := runner.Apply(ctx, dir); err != nil {
+			return fail(err)
+		}
+		res.Status = "applied"
+	} else {
+		res.Status = "unchanged"
+	}
+
+	raw, err := runner.Outputs(ctx, dir)
+	if err != nil {
+		return fail(err)
+	}
+	outputs := map[string]string{}
+	for wsName, racName := range ws.Outputs {
+		v, ok := raw[wsName]
+		if !ok {
+			return fail(fmt.Errorf("output %s missing after apply", wsName))
+		}
+		if v.Sensitive {
+			return fail(fmt.Errorf("output %s is sensitive; the output store keeps no secrets", wsName))
+		}
+		outputs[racName] = scalar(v.Value)
+	}
+	if err := e.Store.SetOutputs(ctx, p.Recipe.Name, outputs); err != nil {
+		return fail(err)
+	}
+	res.Detail = fmt.Sprintf("%d outputs", len(outputs))
+	rec.Status, rec.FinishedAt = state.PhaseSucceeded, e.Now()
+	return res, e.Store.RecordPhase(ctx, rec)
+}
+
+// scalar renders a JSON output value: a string without quotes, anything else
+// as compact JSON.
+func scalar(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var buf bytes.Buffer
+	if json.Compact(&buf, raw) == nil {
+		return buf.String()
+	}
+	return string(raw)
+}
+
+func writeIfChanged(path string, data []byte) error {
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) { //nolint:gosec // RaC's own workspace
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func digest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}

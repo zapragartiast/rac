@@ -1,0 +1,8 @@
+Error: Unclosed configuration block
+
+  on syntax-error.rcp line 1, in recipe "demo":
+   1: recipe "demo" {
+
+There is no closing brace for this block before the end of the file. This may be caused by incorrect
+brace nesting elsewhere in this file.
+

@@ -1,0 +1,83 @@
+# A neutral web application: a Node.js service with a background worker,
+# a scheduled job, PostgreSQL with pgvector and a Redis cache.
+recipe "webapp-production" {
+  version = "1.0.0"
+
+  domain {
+    hostname = "app.example.com"
+    provider = "cloudflare"
+    tls      = true
+  }
+
+  server {
+    provider = "hetzner"
+    size     = "4cpu-8gb"
+    location = "nbg1"
+
+    os {
+      name    = "ubuntu"
+      version = "24.04"
+    }
+  }
+
+  proxy "nginx" {
+    source = "distro"
+  }
+
+  runtime "node" {
+    version = "22"
+  }
+
+  datastore "postgresql" {
+    version     = "18"
+    role        = "primary"
+    extensions  = ["pgvector"]
+    credentials = secret("production/app/postgres")
+  }
+
+  datastore "redis" {
+    version = "8"
+    role    = "cache"
+  }
+
+  application "app" {
+    repository = "git@example.com:company/app.git"
+    ref        = "main"
+
+    build {
+      commands = ["npm ci", "npm run build"]
+    }
+
+    release {
+      commands = ["npm run migrate"]
+    }
+
+    process "web" {
+      command = "node dist/server.js"
+      port    = 3000
+    }
+
+    process "worker" {
+      command  = "node dist/worker.js"
+      replicas = 2
+    }
+
+    schedule "cleanup" {
+      command = "node dist/cleanup.js"
+      cron    = "0 3 * * *"
+    }
+
+    environment = {
+      NODE_ENV     = "production"
+      DATABASE_URL = datastore.postgresql.url
+      REDIS_URL    = datastore.redis.url
+    }
+  }
+
+  evaluate {
+    http "health" {
+      path   = "/health"
+      expect = 200
+    }
+  }
+}

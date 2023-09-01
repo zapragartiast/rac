@@ -1,0 +1,25 @@
+# Build output
+/bin/
+
+# RaC local state: state.db, deploy_key, rendered workspaces
+.rac/
+
+# Go test / coverage / profiling artifacts
+*.test
+*.out
+go.work
+go.work.sum
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Secrets / OpenTofu (safety net outside .rac/)
+.env
+.env.*
+*.pem
+*.tfstate
+*.tfstate.*
+*.tfvars
+.terraform/

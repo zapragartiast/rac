@@ -1,0 +1,8 @@
+Error: Floating version
+
+  on floating-version.rcp line 18, in recipe "demo":
+  18:     version = "latest"
+
+datastore version "latest" is not allowed. Write a constraint such as "22" or "~> 18.1"; the exact
+version is pinned in recipe.lock.
+

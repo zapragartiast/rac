@@ -1,0 +1,32 @@
+recipe "Demo_App" {
+  version = "1.0"
+
+  domain {
+    hostname = "App.Example"
+    provider = "cloudflare"
+  }
+
+  server {
+    provider = "hetzner"
+    size     = "large"
+
+    os {
+      name    = "ubuntu"
+      version = "*"
+    }
+  }
+
+  runtime "node" {
+    version = "22"
+  }
+
+  application "app" {
+    repository = "git@example.com:company/app.git"
+    ref        = "main"
+
+    process "web" {
+      command = "node server.js"
+      port    = 3000
+    }
+  }
+}

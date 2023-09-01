@@ -1,0 +1,43 @@
+Error: Floating version
+
+  on application-shape.rcp line 21, in recipe "demo":
+  21:     image = "registry.example.com/company/app:latest"
+
+Image tag "latest" is not allowed. Use an exact tag, such as :1.4.2, or a digest.
+
+Error: Unexpected build
+
+  on application-shape.rcp line 23, in recipe "demo":
+  23:     build {
+
+An application that runs an image is built elsewhere, so it takes no build block.
+
+Error: Invalid replicas
+
+  on application-shape.rcp line 29, in recipe "demo":
+  29:       replicas = 0
+
+replicas must be at least 1.
+
+Error: Duplicate process
+
+  on application-shape.rcp line 32, in recipe "demo":
+  32:     process "worker" {
+
+process "worker" is declared more than once.
+
+Error: Invalid cron expression
+
+  on application-shape.rcp line 38, in recipe "demo":
+  38:       cron    = "daily"
+
+"daily" must have five fields: minute, hour, day of month, month and day of week.
+
+Error: Proxy has no upstream
+
+  on application-shape.rcp line 14, in recipe "demo":
+  14:   proxy "nginx" {}
+
+A proxy forwards requests to the application's web process, so the application needs a process "web"
+with a port.
+

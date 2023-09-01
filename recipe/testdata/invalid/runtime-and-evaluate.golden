@@ -1,0 +1,21 @@
+Error: Missing runtime version
+
+  on runtime-and-evaluate.rcp line 14, in recipe "demo":
+  14:   runtime "node" {}
+
+runtime "node" needs a version constraint, such as version = "22".
+
+Error: Invalid path
+
+  on runtime-and-evaluate.rcp line 28, in recipe "demo":
+  28:       path   = "health"
+
+"health" must be an absolute path, such as "/health".
+
+Error: Invalid status code
+
+  on runtime-and-evaluate.rcp line 29, in recipe "demo":
+  29:       expect = 700
+
+700 is not an HTTP status code.
+

@@ -1,0 +1,70 @@
+# The same application shipped as a container image built elsewhere.
+# Only runtime and application differ from webapp-production.rcp.
+recipe "webapp-container" {
+  version = "1.0.0"
+
+  domain {
+    hostname = "app.example.com"
+    provider = "cloudflare"
+    tls      = true
+  }
+
+  server {
+    provider = "hetzner"
+    size     = "4cpu-8gb"
+    location = "nbg1"
+
+    os {
+      name    = "ubuntu"
+      version = "24.04"
+    }
+  }
+
+  proxy "nginx" {}
+
+  runtime "container" {
+    engine = "docker"
+  }
+
+  datastore "postgresql" {
+    version     = "18"
+    role        = "primary"
+    extensions  = ["pgvector"]
+    credentials = secret("production/app/postgres")
+  }
+
+  datastore "redis" {
+    version = "8"
+    role    = "cache"
+  }
+
+  application "app" {
+    image = "registry.example.com/company/app:1.4.2"
+
+    release {
+      commands = ["app migrate"]
+    }
+
+    process "web" {
+      command = "app serve"
+      port    = 8080
+    }
+
+    process "worker" {
+      command  = "app work"
+      replicas = 2
+    }
+
+    environment = {
+      DATABASE_URL = datastore.postgresql.url
+      REDIS_URL    = datastore.redis.url
+    }
+  }
+
+  evaluate {
+    http "health" {
+      path   = "/health"
+      expect = 200
+    }
+  }
+}

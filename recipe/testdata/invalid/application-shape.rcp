@@ -1,0 +1,41 @@
+recipe "demo" {
+  version = "1.0.0"
+
+  server {
+    provider = "hetzner"
+    size     = "2cpu-4gb"
+
+    os {
+      name    = "ubuntu"
+      version = "24.04"
+    }
+  }
+
+  proxy "nginx" {}
+
+  runtime "container" {
+    engine = "docker"
+  }
+
+  application "app" {
+    image = "registry.example.com/company/app:latest"
+
+    build {
+      commands = ["make"]
+    }
+
+    process "worker" {
+      command  = "app work"
+      replicas = 0
+    }
+
+    process "worker" {
+      command = "app work2"
+    }
+
+    schedule "cleanup" {
+      command = "app cleanup"
+      cron    = "daily"
+    }
+  }
+}

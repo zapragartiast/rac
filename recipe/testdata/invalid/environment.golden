@@ -1,0 +1,38 @@
+Error: Literal secret in Recipe
+
+  on environment.rcp line 27, in recipe "demo":
+  27:       DB_PASSWORD  = "s3cret"
+
+DB_PASSWORD looks like a secret but is written as a literal. Use secret("<path>") so the value never
+enters the Recipe, the lock or a receipt.
+
+Error: Literal secret in Recipe
+
+  on environment.rcp line 28, in recipe "demo":
+  28:       DATABASE_URL = "postgres://app:s3cret@db.internal/app"
+
+The URL in DATABASE_URL contains a password. Refer to the ingredient's output, such as
+datastore.postgresql.url, or use secret("<path>").
+
+Error: Reference to undeclared ingredient
+
+  on environment.rcp line 29, in recipe "demo":
+  29:       CACHE_URL    = datastore.redis.url
+
+This Recipe declares no datastore "redis".
+
+Error: Invalid secret reference
+
+  on environment.rcp line 30, in recipe "demo":
+  30:       API_TOKEN    = secret("production/app/api token")
+
+"production/app/api token" is not a valid secret path. Use slash-separated segments of letters,
+digits, '.', '_' and '-'.
+
+Error: Unknown function
+
+  on environment.rcp line 31, in recipe "demo":
+  31:       HOME_DIR     = env("HOME")
+
+"env" is not a Recipe function. The only function is secret("<path>").
+

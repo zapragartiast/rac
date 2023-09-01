@@ -1,0 +1,32 @@
+Error: Not supported in RaC v0.3
+
+  on unsupported.rcp line 18, in recipe "demo":
+  18:   service "grafana" {
+
+service "grafana" is part of the Recipe language but is not supported in RaC v0.3. See the MVP scope
+in the RaC architecture document.
+
+Error: Not supported in RaC v0.3
+
+  on unsupported.rcp line 23, in recipe "demo":
+  23:     cuisine    = "django@1.0"
+
+Cuisines is part of the Recipe language but is not supported in RaC v0.3. See the MVP scope in the
+RaC architecture document.
+
+Error: Not supported in RaC v0.3
+
+  on unsupported.rcp line 14, in recipe "demo":
+  14:   runtime "python" {
+
+runtime "python" (v0.3 supports node and container) is part of the Recipe language but is not
+supported in RaC v0.3. See the MVP scope in the RaC architecture document.
+
+Error: Not supported in RaC v0.3
+
+  on unsupported.rcp line 29, in recipe "demo":
+  29:     mode = "safe"
+
+reconcile mode "safe" (v0.3 supports report only) is part of the Recipe language but is not
+supported in RaC v0.3. See the MVP scope in the RaC architecture document.
+

@@ -1,0 +1,78 @@
+# This file is maintained by rcp. Do not edit it by hand.
+# Refresh resolved versions with "rcp lock update".
+
+recipe "webapp-production" {
+  version = "1.0.0"
+  digest  = "sha256:2601c052f758f2b64e1c23e3a2da4757ec362894b649af070a991ed3c1d58c44"
+}
+
+backend "ansible" {
+  constraint = ">= 2.16, < 3.0"
+  resolved   = "2.18.3"
+}
+
+backend "opentofu" {
+  constraint = ">= 1.8, < 2.0"
+  resolved   = "1.10.6"
+}
+
+adapter "app-systemd" {
+  provides = "app.processes"
+  version  = "0.1.0"
+  backend  = "ansible"
+  checksum = "sha256:789cedd30fd982cb89a10a9e85576e0455f1cec6bbf2d465cdda9d8e0ca64076"
+}
+
+adapter "certbot-cloudflare" {
+  provides = "tls.certificate/cloudflare"
+  version  = "0.1.0"
+  backend  = "ansible"
+  checksum = "sha256:e3f020b7de86bee5ae008e07188f8d808df9e0557d0d8215ce2b7a6daac90c50"
+}
+
+adapter "cloudflare-dns" {
+  provides = "dns.record/cloudflare"
+  version  = "0.1.0"
+  backend  = "opentofu"
+  provider = "cloudflare/cloudflare"
+  checksum = "sha256:22d2be5795224fabab5f3fe1c112c420775a22633aa9eaedff8ca61d7e960c98"
+}
+
+adapter "hetzner-server" {
+  provides = "compute.server/hetzner"
+  version  = "0.1.0"
+  backend  = "opentofu"
+  provider = "hetznercloud/hcloud"
+  checksum = "sha256:f9214f81cc08e78475cc761f7127b06fed5c547994800dcf93bb19efe0b71893"
+}
+
+adapter "nginx-ubuntu" {
+  provides = "proxy.nginx"
+  version  = "0.1.0"
+  backend  = "ansible"
+  checksum = "sha256:ef9362ad184cbb5f8f98e52a0bc2d6954a912aeadc0c214804739673e43a5d30"
+}
+
+adapter "node-ubuntu" {
+  provides = "runtime.node"
+  version  = "0.1.0"
+  backend  = "ansible"
+  resolved = "22.x"
+  checksum = "sha256:f62ad32b8dc51c5794ae92ac7e5961968614890388c67ee9816ffddd97276579"
+}
+
+adapter "postgresql-pgdg" {
+  provides = "datastore.postgresql"
+  version  = "0.1.0"
+  backend  = "ansible"
+  resolved = "18.x"
+  checksum = "sha256:355910f2e39eeff3ff7f29d23f4749d7b3c91f55e5a37461104e1b068c2ec3f9"
+}
+
+adapter "redis-ubuntu" {
+  provides = "datastore.redis"
+  version  = "0.1.0"
+  backend  = "ansible"
+  resolved = "8.x"
+  checksum = "sha256:b0e7e28ffa6f7fed748d7e4ba49df75be9801f1c397347f8656eb2856c837d6e"
+}
