@@ -25,13 +25,17 @@ Early MVP work towards v0.3. Implemented so far:
   change (no-op, in-place, restart, replace, migrate, forbidden) and orders the
   work into phases. It changes no infrastructure and never writes state.
 - `rcp deploy plan.json [--recipe recipe.rcp] [--approve-replace]` runs a
-  saved plan. It refuses a stale plan (Recipe, lock or deployment changed) and
-  ungated changes, holds a per-deployment lease, and runs the Infrastructure
-  phase with OpenTofu/Terraform: it renders `.rac/workspaces/infra-*/main.tf.json`,
-  plans, stops if the backend would delete anything the RaC plan did not
-  approve, applies, and stores the outputs. Credentials come from
-  `HCLOUD_TOKEN` and `CLOUDFLARE_API_TOKEN` and are never stored. It stops
-  before the phases that need Ansible.
+  saved plan through Infrastructure, Wait for host, Host stack, TLS and
+  Application, and stops before Evaluate. It refuses a stale plan and ungated
+  changes, checks credentials and secrets before creating anything, holds a
+  per-deployment lease, stops if OpenTofu would delete anything the RaC plan
+  did not approve, and pins the host key on first contact.
+
+Credentials come from `HCLOUD_TOKEN` and `CLOUDFLARE_API_TOKEN`; secrets come
+from `RAC_SECRET_*` variables named after their path, so
+`secret("production/app/postgres")` reads `RAC_SECRET_PRODUCTION_APP_POSTGRES`.
+None of them is stored by RaC, but the DNS token stays on the host in
+`/etc/rac/cloudflare.ini` because certificate renewal needs it.
 
 ## Usage
 
@@ -59,7 +63,11 @@ Exit codes: `0` valid, `1` the Recipe has errors, `2` wrong invocation.
 | `plan/classify.go` | Change classification rules, readable as a table |
 | `state` | Orchestration state store (SQLite, pure Go): applied model, phase records, outputs, lease |
 | `backend/tofu` | OpenTofu adapters (Hetzner, Cloudflare), workspace rendering, runner, delete guardrail |
-| `deploy` | Approval gates (`ApprovedPlan`), stale-plan check, phase executor |
+| `backend/ansible` | Host workspace rendering, secrets for a phase, ansible-playbook runner |
+| `backend/sshhost` | Waiting for SSH and cloud-init, host key pinning |
+| `adapter/roles` | Ansible roles embedded in the binary; part of each adapter's checksum |
+| `secrets` | secret() resolution; environment variables for now |
+| `deploy` | Approval gates (`ApprovedPlan`), stale-plan check, preflight, phase executor |
 | `internal/deploykey` | The dedicated ed25519 deploy key in `.rac/deploy_key` |
 | `recipe/testdata/invalid` | Invalid Recipes with golden diagnostics |
 | `examples` | Valid example Recipes, checked by tests and CI |

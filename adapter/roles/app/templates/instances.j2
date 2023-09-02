@@ -1,0 +1,3 @@
+{% for p in rac_processes %}{% for i in range(1, p.replicas + 1) %}
+rac-{{ rac_app }}-{{ p.name }}@{{ i }}.service
+{% endfor %}{% endfor %}

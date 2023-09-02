@@ -13,9 +13,12 @@ import (
 	"path/filepath"
 	"time"
 
+	"radiant/rac/adapter"
+	"radiant/rac/backend/ansible"
 	"radiant/rac/backend/tofu"
 	"radiant/rac/model"
 	"radiant/rac/plan"
+	"radiant/rac/secrets"
 	"radiant/rac/state"
 )
 
@@ -30,8 +33,18 @@ type Executor struct {
 	WorkDir string
 	// Runner returns the runner for an infrastructure backend.
 	Runner func(backend string) (tofu.Runner, error)
-	// DeployKey is the public deploy key.
+	// Ansible returns the runner for host configuration.
+	Ansible func() (ansible.Runner, error)
+	// Waiter waits until a host is ready and returns its host key. pinned is
+	// the expected key, or "" on first contact.
+	Waiter func(ctx context.Context, host, pinned string) (string, error)
+	// Secrets resolves secret() references.
+	Secrets secrets.Provider
+	// Registry holds the adapters and their roles.
+	Registry *adapter.Registry
+	// DeployKey is the public deploy key; KeyPath is its private key file.
 	DeployKey string
+	KeyPath   string
 	// Owner identifies this run in the deployment lease.
 	Owner    string
 	LeaseTTL time.Duration
@@ -65,6 +78,10 @@ func (e *Executor) Run(ctx context.Context, ap *ApprovedPlan) (*Report, error) {
 	}
 	defer func() { _ = e.Store.Release(context.WithoutCancel(ctx), name, e.Owner) }()
 
+	if err := e.preflight(ap); err != nil {
+		return nil, err
+	}
+
 	report := &Report{}
 	for i, ph := range p.Phases {
 		var (
@@ -74,7 +91,11 @@ func (e *Executor) Run(ctx context.Context, ap *ApprovedPlan) (*Report, error) {
 		switch ph.Stage {
 		case plan.StageInfrastructure:
 			res, err = e.infrastructure(ctx, ap, ph)
-		case plan.StageWaitForHost, plan.StageHostStack, plan.StageTLS, plan.StageApplication, plan.StageEvaluate:
+		case plan.StageWaitForHost:
+			res, err = e.waitForHost(ctx, ap, ph)
+		case plan.StageHostStack, plan.StageTLS, plan.StageApplication:
+			res, err = e.configureHost(ctx, ap, ph)
+		case plan.StageEvaluate:
 			for _, rest := range p.Phases[i:] {
 				report.Phases = append(report.Phases, PhaseResult{Phase: rest, Status: "not run"})
 			}
@@ -111,11 +132,6 @@ func (e *Executor) infrastructure(ctx context.Context, ap *ApprovedPlan, ph plan
 	ws, err := tofu.Render(resources, tofu.Inputs{Recipe: p.Recipe.Name, DeployKey: e.DeployKey})
 	if err != nil {
 		return res, err
-	}
-	for _, v := range ws.Env {
-		if e.Getenv(v) == "" {
-			return res, fmt.Errorf("%s is not set; the provider needs it to authenticate", v)
-		}
 	}
 
 	dir := filepath.Join(e.WorkDir, "workspaces", "infra-"+ph.Backend)

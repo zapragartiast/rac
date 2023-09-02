@@ -124,7 +124,7 @@ func Build(r *recipe.Recipe, src []byte, res *resolve.Result) Model {
 }
 
 func addApplication(m *Model, a *recipe.Application, src []byte, b resolve.Binding) {
-	kv := []string{"repository", a.Repository, "ref", a.Ref, "image", a.Image, "cuisine", a.Cuisine}
+	kv := []string{"name", a.Name, "repository", a.Repository, "ref", a.Ref, "image", a.Image, "cuisine", a.Cuisine}
 	if a.Build != nil {
 		kv = append(kv, "build.toolchain", a.Build.Toolchain, "build.commands", list(a.Build.Commands))
 	}

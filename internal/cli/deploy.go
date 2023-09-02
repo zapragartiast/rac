@@ -5,24 +5,38 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/crypto/ssh"
 
+	"radiant/rac/adapter"
 	"radiant/rac/backend"
+	"radiant/rac/backend/ansible"
+	"radiant/rac/backend/sshhost"
 	"radiant/rac/backend/tofu"
 	"radiant/rac/deploy"
 	"radiant/rac/internal/deploykey"
 	"radiant/rac/plan"
 	"radiant/rac/resolve"
+	"radiant/rac/secrets"
 	"radiant/rac/state"
 )
 
 // tofuExec runs backend binaries; tests replace it.
-var tofuExec tofu.Exec = tofu.SystemExec{}
+var tofuExec backend.Exec = backend.SystemExec{}
+
+// hostWaiter waits for a new host; tests replace it.
+var hostWaiter = func(ctx context.Context, key ssh.Signer, host, pinned string) (string, error) {
+	return sshhost.Wait(ctx, sshhost.Target{
+		Addr: net.JoinHostPort(host, "22"), User: "root", Signer: key, Pinned: pinned,
+		Timeout: 10 * time.Minute, Interval: 5 * time.Second,
+	})
+}
 
 // getenv reads provider credentials; tests replace it.
 var getenv = os.Getenv
@@ -41,8 +55,11 @@ a Recipe, lock or deployment that has changed since, and a plan with changes
 that have not passed their gate. Provider credentials come from the
 environment (HCLOUD_TOKEN, CLOUDFLARE_API_TOKEN) and are never stored.
 
-This build executes the Infrastructure phase (OpenTofu or Terraform) and
-stops before the phases that need Ansible.`,
+Secrets come from RAC_SECRET_* variables, named after their path:
+secret("production/app/postgres") reads RAC_SECRET_PRODUCTION_APP_POSTGRES.
+They are used for the phase that needs them and never stored.
+
+This build runs every phase up to Application and stops before Evaluate.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDeploy(cmd, args[0], recipePath, f, approvals)
@@ -99,11 +116,26 @@ func runDeploy(cmd *cobra.Command, planPath, recipePath string, f lockFlags, app
 		return err
 	}
 	host, _ := os.Hostname()
+	workDir, err := filepath.Abs(filepath.Join(filepath.Dir(recipePath), ".rac"))
+	if err != nil {
+		return err
+	}
+	keyPath, err := filepath.Abs(key.Path)
+	if err != nil {
+		return err
+	}
 	ex := &deploy.Executor{
-		Store:     st,
-		WorkDir:   filepath.Join(filepath.Dir(recipePath), ".rac"),
-		Runner:    runnerFor,
+		Store:   st,
+		WorkDir: workDir,
+		Runner:  runnerFor,
+		Ansible: ansibleRunner,
+		Waiter: func(ctx context.Context, host, pinned string) (string, error) {
+			return hostWaiter(ctx, key.Signer, host, pinned)
+		},
+		Secrets:   secrets.Env{Getenv: getenv},
+		Registry:  adapter.Builtin(),
 		DeployKey: key.Public,
+		KeyPath:   keyPath,
 		Owner:     fmt.Sprintf("%s:%d", host, os.Getpid()),
 		LeaseTTL:  time.Hour,
 		Now:       time.Now,
@@ -125,7 +157,7 @@ func runnerFor(name string) (tofu.Runner, error) {
 		return tofu.Runner{}, fmt.Errorf("%s is not an infrastructure backend", name)
 	}
 	bin := spec.Binary
-	if _, isSystem := tofuExec.(tofu.SystemExec); isSystem {
+	if _, isSystem := tofuExec.(backend.SystemExec); isSystem {
 		path, err := exec.LookPath(spec.Binary)
 		if err != nil {
 			return tofu.Runner{}, fmt.Errorf("%s not found on PATH", spec.Binary)
@@ -133,6 +165,22 @@ func runnerFor(name string) (tofu.Runner, error) {
 		bin = path
 	}
 	return tofu.Runner{Binary: bin, Exec: tofuExec, Env: tofu.BaseEnv()}, nil
+}
+
+func ansibleRunner() (ansible.Runner, error) {
+	spec, ok := backend.Lookup("ansible")
+	if !ok {
+		return ansible.Runner{}, errors.New("no ansible backend")
+	}
+	bin := spec.Binary
+	if _, isSystem := tofuExec.(backend.SystemExec); isSystem {
+		path, err := exec.LookPath(spec.Binary)
+		if err != nil {
+			return ansible.Runner{}, fmt.Errorf("%s not found on PATH", spec.Binary)
+		}
+		bin = path
+	}
+	return ansible.Runner{Binary: bin, Exec: tofuExec, Env: os.Environ()}, nil
 }
 
 func printReport(w io.Writer, p *plan.Plan, r *deploy.Report, keyFingerprint string) {

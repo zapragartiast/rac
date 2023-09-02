@@ -63,15 +63,22 @@ type Manifest struct {
 	Options     map[string][]string `json:"options,omitempty"`
 	Outputs     []string            `json:"outputs"`
 	DataBearing bool                `json:"data_bearing"`
+	// RequiresCredentials means the block must set credentials = secret(...).
+	RequiresCredentials bool `json:"requires_credentials,omitempty"`
+	// Role is the embedded Ansible role holding the procedure, if any.
+	Role string `json:"role,omitempty"`
 }
 
-// Checksum is the sha256 of the manifest's canonical JSON. encoding/json
-// sorts map keys, so the value is stable across runs.
+// Checksum is the sha256 of the manifest's canonical JSON plus the content of
+// its role. encoding/json sorts map keys, so the value is stable across runs.
 func (m Manifest) Checksum() string {
 	b, err := json.Marshal(m)
 	if err != nil {
 		// A Manifest holds only strings, slices and string maps.
 		panic(fmt.Sprintf("adapter %s: marshal manifest: %s", m.Name, err))
+	}
+	if m.Role != "" {
+		b = append(b, roleDigest(m.Role)...)
 	}
 	sum := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -94,10 +101,12 @@ func (m Manifest) HasOutput(name string) bool { return slices.Contains(m.Outputs
 type Requirement struct {
 	Capability Capability
 	// Version is the Recipe's constraint; empty when the ingredient has none.
-	Version    string
-	Extensions []string
-	Options    map[string]string
-	OS         *OS
+	Version string
+	// HasCredentials says the block set credentials = secret(...).
+	HasCredentials bool
+	Extensions     []string
+	Options        map[string]string
+	OS             *OS
 }
 
 // Match checks whether the adapter accepts r. It returns the resolved release
@@ -118,6 +127,9 @@ func (m Manifest) Match(r Requirement) (resolved string, err error) {
 		if allowed := m.Options[k]; !slices.Contains(allowed, r.Options[k]) {
 			return "", fmt.Errorf("does not support %s = %q (supports %s)", k, r.Options[k], listOrNone(allowed))
 		}
+	}
+	if m.RequiresCredentials && !r.HasCredentials {
+		return "", fmt.Errorf("needs credentials = secret(\"<path>\") to create its login")
 	}
 	if r.Version == "" {
 		return "", nil

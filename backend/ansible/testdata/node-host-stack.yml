@@ -1,0 +1,44 @@
+[
+  {
+    "any_errors_fatal": true,
+    "gather_facts": true,
+    "hosts": "all",
+    "name": "Host stack",
+    "roles": [
+      {
+        "role": "nginx",
+        "vars": {
+          "nginx_server_name": "app.example.com",
+          "nginx_site": "webapp-production",
+          "nginx_upstream_port": "3000"
+        }
+      },
+      {
+        "role": "node",
+        "vars": {
+          "node_series": "22"
+        }
+      },
+      {
+        "role": "postgresql",
+        "vars": {
+          "pg_database": "app",
+          "pg_extensions": [
+            "vector"
+          ],
+          "pg_packages": [
+            "postgresql-18-pgvector"
+          ],
+          "pg_series": "18",
+          "pg_user": "app"
+        }
+      },
+      {
+        "role": "redis",
+        "vars": {
+          "redis_series": "8"
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,51 @@
+---
+- name: Install Certbot
+  ansible.builtin.apt:
+    name: [certbot, python3-certbot-dns-cloudflare]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the credentials directory
+  ansible.builtin.file:
+    path: /etc/rac
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# Stays on the host because automatic renewal needs it. Scope the token to one
+# zone with DNS edit permission only.
+- name: Store the DNS API token
+  ansible.builtin.copy:
+    dest: /etc/rac/cloudflare.ini
+    owner: root
+    group: root
+    mode: "0600"
+    content: |
+      dns_cloudflare_api_token = {{ rac_secrets.cloudflare_api_token }}
+  no_log: true
+
+- name: Obtain the certificate
+  ansible.builtin.command:
+    cmd: >-
+      certbot certonly --non-interactive --agree-tos --register-unsafely-without-email
+      --dns-cloudflare --dns-cloudflare-credentials /etc/rac/cloudflare.ini
+      --dns-cloudflare-propagation-seconds 30
+      --keep-until-expiring -d {{ tls_hostname }}
+    creates: "/etc/letsencrypt/live/{{ tls_hostname }}/fullchain.pem"
+
+- name: Reload NGINX after every renewal
+  ansible.builtin.copy:
+    dest: /etc/letsencrypt/renewal-hooks/deploy/rac-reload-nginx.sh
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      systemctl reload nginx
+  when: nginx_site is defined
+
+- name: Serve the site over TLS
+  ansible.builtin.include_role:
+    name: nginx
+    tasks_from: vhost.yml
+  when: nginx_site is defined

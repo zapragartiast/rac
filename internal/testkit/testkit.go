@@ -36,16 +36,21 @@ type Tofu struct {
 	mu        sync.Mutex
 	Responses map[string]Response
 	Calls     []string
+	// OnRun, if set, sees every command while it "runs".
+	OnRun func(dir string, env []string, args []string)
 }
 
 // Run implements tofu.Exec.
-func (t *Tofu) Run(_ context.Context, _ string, _ []string, _ string, args ...string) ([]byte, []byte, int, error) {
+func (t *Tofu) Run(_ context.Context, dir string, env []string, _ string, args ...string) ([]byte, []byte, int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if len(args) == 0 {
 		return nil, []byte("no subcommand"), 1, nil
 	}
 	t.Calls = append(t.Calls, args[0])
+	if t.OnRun != nil {
+		t.OnRun(dir, env, args)
+	}
 	r := t.Responses[args[0]]
 	return []byte(r.Stdout), []byte(r.Stderr), r.Code, nil
 }

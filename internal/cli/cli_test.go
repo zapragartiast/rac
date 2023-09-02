@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"radiant/rac/backend"
 	"radiant/rac/internal/testkit"
 	"radiant/rac/plan"
@@ -224,14 +226,17 @@ func TestPlanFirstDeployThenChanges(t *testing.T) {
 	}
 }
 
-func TestDeployRunsInfrastructureThenStops(t *testing.T) {
+func TestDeployRunsUpToEvaluateThenStops(t *testing.T) {
 	withDetector(t, fakeDetector{"opentofu": "1.10.6", "ansible": "2.18.3"})
 	fake := &testkit.Tofu{Responses: map[string]testkit.Response{
 		"plan": {Code: 2}, "show": {Stdout: testkit.CreateAll}, "output": {Stdout: testkit.Outputs},
 	}}
-	oldExec, oldEnv := tofuExec, getenv
+	oldExec, oldEnv, oldWaiter := tofuExec, getenv, hostWaiter
 	tofuExec, getenv = fake, func(string) string { return "token" }
-	t.Cleanup(func() { tofuExec, getenv = oldExec, oldEnv })
+	hostWaiter = func(context.Context, ssh.Signer, string, string) (string, error) {
+		return "ssh-ed25519 AAAAhostkey", nil
+	}
+	t.Cleanup(func() { tofuExec, getenv, hostWaiter = oldExec, oldEnv, oldWaiter })
 
 	path := copyExample(t)
 	planFile := filepath.Join(filepath.Dir(path), "plan.json")
@@ -247,15 +252,15 @@ func TestDeployRunsInfrastructureThenStops(t *testing.T) {
 	if code != exitInvalid {
 		t.Fatalf("an incomplete deploy should exit %d, got %d", exitInvalid, code)
 	}
-	for _, want := range []string{"Deploy key SHA256:", "Infrastructure", "applied", "4 outputs", "not run", "DEPLOYING"} {
+	for _, want := range []string{"Deploy key SHA256:", "Infrastructure", "applied", "4 outputs", "host key pinned", "Application", "not run", "DEPLOYING"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("deploy output lacks %q", want)
 		}
 	}
-	if !strings.Contains(errb.String(), "phase 2 (Wait for host) is not implemented") {
+	if !strings.Contains(errb.String(), "phase 6 (Evaluate) is not implemented") {
 		t.Errorf("stderr should say where it stopped: %s", errb.String())
 	}
-	if fake.Called() != "init plan show apply output" {
+	if fake.Called() != "init plan show apply output host-stack.yml tls.yml application.yml" {
 		t.Errorf("tofu calls = %q", fake.Called())
 	}
 

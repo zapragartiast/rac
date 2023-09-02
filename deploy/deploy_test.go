@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"radiant/rac/adapter"
+	"radiant/rac/backend/ansible"
+	"radiant/rac/backend/sshhost"
 	"radiant/rac/backend/tofu"
 	"radiant/rac/deploy"
 	"radiant/rac/internal/testkit"
@@ -17,7 +19,13 @@ import (
 	"radiant/rac/plan"
 	"radiant/rac/recipe"
 	"radiant/rac/resolve"
+	"radiant/rac/secrets"
 	"radiant/rac/state"
+)
+
+const (
+	testPassword = "pa55-w0rd-unique"
+	testHostKey  = "ssh-ed25519 AAAAhostkey"
 )
 
 func desired(t *testing.T) model.Model {
@@ -49,6 +57,8 @@ type rig struct {
 	fake  *testkit.Tofu
 	ex    *deploy.Executor
 	dir   string
+	// pinned records what the waiter was asked to verify.
+	pinned []string
 }
 
 func newRig(t *testing.T, responses map[string]testkit.Response) *rig {
@@ -61,18 +71,34 @@ func newRig(t *testing.T, responses map[string]testkit.Response) *rig {
 	t.Cleanup(func() { _ = st.Close() })
 	fake := &testkit.Tofu{Responses: responses}
 	now := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
-	return &rig{store: st, fake: fake, dir: dir, ex: &deploy.Executor{
+	r := &rig{store: st, fake: fake, dir: dir}
+	r.ex = &deploy.Executor{
 		Store:   st,
 		WorkDir: dir,
 		Runner: func(string) (tofu.Runner, error) {
 			return tofu.Runner{Binary: "tofu", Exec: fake}, nil
 		},
+		Ansible: func() (ansible.Runner, error) {
+			return ansible.Runner{Binary: "ansible-playbook", Exec: fake}, nil
+		},
+		Waiter: func(_ context.Context, _, pinned string) (string, error) {
+			r.pinned = append(r.pinned, pinned)
+			return testHostKey, nil
+		},
+		Secrets:   secrets.Env{Getenv: func(string) string { return testPassword }},
+		Registry:  adapter.Builtin(),
+		KeyPath:   filepath.Join(dir, "deploy_key"),
 		DeployKey: "ssh-ed25519 AAAAtest rac",
 		Owner:     "test",
 		LeaseTTL:  time.Hour,
 		Now:       func() time.Time { return now },
 		Getenv:    func(string) string { return "token" },
-	}}
+	}
+	return r
+}
+
+var allPhases = map[string]testkit.Response{
+	"plan": {Code: 2}, "show": {Stdout: testkit.CreateAll}, "output": {Stdout: testkit.Outputs},
 }
 
 func approve(t *testing.T, p *plan.Plan, a deploy.Approvals) *deploy.ApprovedPlan {
@@ -84,45 +110,200 @@ func approve(t *testing.T, p *plan.Plan, a deploy.Approvals) *deploy.ApprovedPla
 	return ap
 }
 
-func TestInfrastructurePhaseAppliesAndStops(t *testing.T) {
-	r := newRig(t, map[string]testkit.Response{
-		"plan": {Code: 2}, "show": {Stdout: testkit.CreateAll}, "output": {Stdout: testkit.Outputs},
-	})
+func TestRunsEveryPhaseUpToEvaluate(t *testing.T) {
+	r := newRig(t, allPhases)
 	rep, err := r.ex.Run(context.Background(), approve(t, newPlan(t, nil), deploy.Approvals{}))
-	if !errors.Is(err, deploy.ErrIncomplete) || !strings.Contains(err.Error(), "Wait for host") {
-		t.Fatalf("expected to stop before Wait for host, got %v", err)
+	if !errors.Is(err, deploy.ErrIncomplete) || !strings.Contains(err.Error(), "Evaluate") {
+		t.Fatalf("expected to stop before Evaluate, got %v", err)
 	}
-	if got := r.fake.Called(); got != "init plan show apply output" {
-		t.Errorf("tofu calls = %q", got)
+	if got := r.fake.Called(); got != "init plan show apply output host-stack.yml tls.yml application.yml" {
+		t.Errorf("calls = %q", got)
 	}
-	if rep == nil || len(rep.Phases) < 2 {
+	if rep == nil || len(rep.Phases) != 6 {
 		t.Fatalf("report = %+v", rep)
 	}
-	if rep.Phases[0].Status != "applied" || rep.Phases[1].Status != "not run" || rep.Complete {
-		t.Errorf("report = %+v", rep.Phases)
+	want := []string{"applied", "ready", "applied", "applied", "applied", "not run"}
+	for i, ph := range rep.Phases {
+		if ph.Status != want[i] {
+			t.Errorf("phase %d (%s) = %s, want %s", i+1, ph.Phase.Name, ph.Status, want[i])
+		}
 	}
-	out, err := r.store.Outputs(context.Background(), "webapp-production")
-	if err != nil || out["server.ipv4"] != "203.0.113.10" || out["domain.fqdn"] != "app.example.com" {
-		t.Errorf("outputs = %v, %v", out, err)
+	ctx := context.Background()
+	out, err := r.store.Outputs(ctx, "webapp-production")
+	if err != nil {
+		t.Fatal(err)
 	}
-	rec, err := r.store.LastPhase(context.Background(), "webapp-production", "Infrastructure")
-	if err != nil || rec == nil || rec.Status != state.PhaseSucceeded {
-		t.Errorf("phase record = %+v, %v", rec, err)
+	for name, v := range map[string]string{
+		"server.ipv4": "203.0.113.10", "domain.fqdn": "app.example.com", "server.host_key": testHostKey,
+		"datastore.postgresql.host": "127.0.0.1", "datastore.redis.port": "6379", "runtime.node.path": "/usr/bin/node",
+		"proxy.nginx.upstream": "127.0.0.1:3000",
+	} {
+		if out[name] != v {
+			t.Errorf("output %s = %q, want %q", name, out[name], v)
+		}
 	}
-	ws, err := os.ReadFile(filepath.Join(r.dir, "workspaces", "infra-opentofu", "main.tf.json"))
-	if err != nil || !strings.Contains(string(ws), "hcloud_server") {
-		t.Errorf("workspace not rendered: %v", err)
+	for _, phase := range []string{"Infrastructure", "Wait for host", "Host stack", "TLS", "Application"} {
+		rec, err := r.store.LastPhase(ctx, "webapp-production", phase)
+		if err != nil || rec == nil || rec.Status != state.PhaseSucceeded {
+			t.Errorf("phase record %s = %+v, %v", phase, rec, err)
+		}
 	}
-	if applied, _ := r.store.LastApplied(context.Background(), "webapp-production"); applied != nil {
+	if applied, _ := r.store.LastApplied(ctx, "webapp-production"); applied != nil {
 		t.Error("an incomplete deploy must not be recorded as applied")
+	}
+}
+
+// Secrets reach the phase through a temporary 0600 file and nowhere else.
+func TestSecretsStayOutOfEverythingStored(t *testing.T) {
+	r := newRig(t, allPhases)
+	var secretsFiles []string
+	var sawURL, sawToken bool
+	r.fake.OnRun = func(_ string, _ []string, args []string) {
+		if !strings.HasSuffix(args[0], ".yml") {
+			return
+		}
+		file := strings.TrimPrefix(args[2], "@")
+		secretsFiles = append(secretsFiles, file)
+		fi, err := os.Stat(file)
+		if err != nil {
+			t.Errorf("secrets file: %v", err)
+			return
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Errorf("secrets file mode = %v", fi.Mode().Perm())
+		}
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if strings.Contains(string(b), "postgresql://app:"+testPassword+"@127.0.0.1:5432/app") {
+			sawURL = true
+		}
+		if args[0] == "tls.yml" && strings.Contains(string(b), `"cloudflare_api_token": "token"`) {
+			sawToken = true
+		}
+		if args[0] != "tls.yml" && strings.Contains(string(b), "cloudflare_api_token") {
+			t.Errorf("%s received the DNS token", args[0])
+		}
+	}
+	ctx := context.Background()
+	if _, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{})); !errors.Is(err, deploy.ErrIncomplete) {
+		t.Fatal(err)
+	}
+	if !sawURL || !sawToken {
+		t.Errorf("secrets not delivered: url=%v token=%v", sawURL, sawToken)
+	}
+	for _, f := range secretsFiles {
+		if _, err := os.Stat(f); !os.IsNotExist(err) {
+			t.Errorf("secrets file %s outlived its phase", f)
+		}
+	}
+	out, err := r.store.Outputs(ctx, "webapp-production")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range out {
+		if strings.Contains(v, testPassword) {
+			t.Errorf("output %s holds the password", name)
+		}
+	}
+	if _, ok := out["datastore.postgresql.url"]; ok {
+		t.Error("the URL holds a password and must not be stored")
+	}
+	err = filepath.WalkDir(r.dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(b), testPassword) {
+			t.Errorf("%s holds the password", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFailureIsRedacted(t *testing.T) {
+	responses := map[string]testkit.Response{
+		"plan": {Code: 2}, "show": {Stdout: testkit.CreateAll}, "output": {Stdout: testkit.Outputs},
+		"host-stack.yml": {Code: 2, Stdout: "fatal: role failed with password " + testPassword},
+	}
+	r := newRig(t, responses)
+	_, err := r.ex.Run(context.Background(), approve(t, newPlan(t, nil), deploy.Approvals{}))
+	if err == nil {
+		t.Fatal("expected a failure")
+	}
+	if strings.Contains(err.Error(), testPassword) || !strings.Contains(err.Error(), "***") {
+		t.Errorf("error not redacted: %v", err)
+	}
+	rec, _ := r.store.LastPhase(context.Background(), "webapp-production", "Host stack")
+	if rec == nil || rec.Status != state.PhaseFailed || strings.Contains(rec.Detail, testPassword) {
+		t.Errorf("record = %+v", rec)
+	}
+	if strings.Contains(r.fake.Called(), "tls.yml") {
+		t.Error("later phases must not run after a failure")
+	}
+}
+
+func TestHostKeyIsPinnedAndVerified(t *testing.T) {
+	r := newRig(t, allPhases)
+	ctx := context.Background()
+	if _, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{})); !errors.Is(err, deploy.ErrIncomplete) {
+		t.Fatal(err)
+	}
+	if _, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{})); !errors.Is(err, deploy.ErrIncomplete) {
+		t.Fatal(err)
+	}
+	if len(r.pinned) != 2 || r.pinned[0] != "" || r.pinned[1] != testHostKey {
+		t.Errorf("pinned = %q; first contact should pin, the next should verify", r.pinned)
+	}
+	kh, err := os.ReadFile(filepath.Join(r.dir, "workspaces", "host-ansible", "known_hosts"))
+	if err != nil || string(kh) != "203.0.113.10 "+testHostKey+"\n" {
+		t.Errorf("known_hosts = %q, %v", kh, err)
+	}
+	inv, err := os.ReadFile(filepath.Join(r.dir, "workspaces", "host-ansible", "inventory.json"))
+	if err != nil || !strings.Contains(string(inv), "StrictHostKeyChecking=yes") {
+		t.Errorf("inventory = %s, %v", inv, err)
+	}
+}
+
+func TestChangedHostKeyStopsBeforeConfiguring(t *testing.T) {
+	r := newRig(t, allPhases)
+	r.ex.Waiter = func(context.Context, string, string) (string, error) {
+		return "", sshhost.ErrHostKeyChanged
+	}
+	_, err := r.ex.Run(context.Background(), approve(t, newPlan(t, nil), deploy.Approvals{}))
+	if err == nil || !strings.Contains(err.Error(), "host key changed") {
+		t.Fatalf("got %v", err)
+	}
+	if strings.Contains(r.fake.Called(), ".yml") {
+		t.Errorf("nothing may be configured: %s", r.fake.Called())
+	}
+}
+
+func TestPreflightStopsBeforeCreatingAnything(t *testing.T) {
+	r := newRig(t, allPhases)
+	r.ex.Secrets = secrets.Env{Getenv: func(string) string { return "" }}
+	_, err := r.ex.Run(context.Background(), approve(t, newPlan(t, nil), deploy.Approvals{}))
+	if err == nil || !strings.Contains(err.Error(), "RAC_SECRET_PRODUCTION_APP_POSTGRES") {
+		t.Fatalf("got %v", err)
+	}
+	if r.fake.Called() != "" {
+		t.Errorf("no backend may run: %s", r.fake.Called())
 	}
 }
 
 func TestNoChangesSkipsApply(t *testing.T) {
 	r := newRig(t, map[string]testkit.Response{"plan": {Code: 0}, "output": {Stdout: testkit.Outputs}})
 	rep, _ := r.ex.Run(context.Background(), approve(t, newPlan(t, nil), deploy.Approvals{}))
-	if got := r.fake.Called(); got != "init plan output" {
-		t.Errorf("tofu calls = %q, want no show or apply", got)
+	if got := r.fake.Called(); strings.Contains(got, "show") || strings.Contains(got, "apply") {
+		t.Errorf("calls = %q, want no show or apply", got)
 	}
 	if rep == nil || len(rep.Phases) == 0 {
 		t.Fatalf("report = %+v", rep)

@@ -240,6 +240,12 @@ func TestNoAdapterForProvider(t *testing.T) {
 	wantError(t, diags, "No adapter for capability", "compute.server/aws")
 }
 
+func TestPostgresNeedsCredentials(t *testing.T) {
+	r, src := parseInline(t, strings.Replace(exampleSrc(t), `credentials = secret("production/app/postgres")`, "", 1))
+	_, diags := run(t, r, src, nil, resolve.Options{Detector: allInstalled})
+	wantError(t, diags, "No adapter accepts this block", "needs credentials")
+}
+
 func TestUnknownOutput(t *testing.T) {
 	r, src := parseInline(t, strings.Replace(exampleSrc(t), "datastore.redis.url", "datastore.redis.uri", 1))
 	_, diags := run(t, r, src, nil, resolve.Options{Detector: allInstalled})

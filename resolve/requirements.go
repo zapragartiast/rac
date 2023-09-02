@@ -79,11 +79,12 @@ func requirements(r *recipe.Recipe) []need {
 		needs = append(needs, need{
 			source: `datastore "` + d.Label + `"`, ref: "datastore." + d.Label, rng: d.DefRange,
 			req: adapter.Requirement{
-				Capability: adapter.Capability{Kind: "datastore", Name: d.Label},
-				Version:    d.Version,
-				Extensions: d.Extensions,
-				Options:    options("role", d.Role),
-				OS:         os,
+				Capability:     adapter.Capability{Kind: "datastore", Name: d.Label},
+				Version:        d.Version,
+				HasCredentials: recipe.IsSet(d.Credentials),
+				Extensions:     d.Extensions,
+				Options:        options("role", d.Role),
+				OS:             os,
 			},
 		})
 	}

@@ -1,0 +1,55 @@
+---
+- name: Install repository prerequisites
+  ansible.builtin.apt:
+    name: [ca-certificates, python3-debian]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Add the Redis repository
+  ansible.builtin.deb822_repository:
+    name: redis
+    types: deb
+    uris: https://packages.redis.io/deb
+    suites: "{{ ansible_facts['distribution_release'] }}"
+    components: main
+    signed_by: https://packages.redis.io/gpg
+  register: redis_repo
+
+- name: Pin the Redis release series
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/rac-redis
+    mode: "0644"
+    content: |
+      Package: redis redis-server redis-tools
+      Pin: version 6:{{ redis_series }}.*
+      Pin-Priority: 1001
+  register: redis_pin
+
+- name: Install Redis
+  ansible.builtin.apt:
+    name: redis-server
+    state: "{{ 'latest' if (redis_repo.changed or redis_pin.changed) else 'present' }}"
+    update_cache: "{{ redis_repo.changed }}"
+
+- name: Configure Redis
+  ansible.builtin.template:
+    src: rac.conf.j2
+    dest: /etc/redis/rac.conf
+    owner: redis
+    group: redis
+    mode: "0640"
+  register: redis_conf
+  no_log: true
+
+- name: Include the RaC configuration
+  ansible.builtin.lineinfile:
+    path: /etc/redis/redis.conf
+    line: include /etc/redis/rac.conf
+  register: redis_include
+
+- name: Keep Redis enabled and running
+  ansible.builtin.systemd_service:
+    name: redis-server
+    enabled: true
+    state: "{{ 'restarted' if (redis_conf.changed or redis_include.changed) else 'started' }}"

@@ -1,0 +1,19 @@
+[
+  {
+    "any_errors_fatal": true,
+    "gather_facts": true,
+    "hosts": "all",
+    "name": "TLS",
+    "roles": [
+      {
+        "role": "certbot",
+        "vars": {
+          "nginx_server_name": "app.example.com",
+          "nginx_site": "webapp-container",
+          "nginx_upstream_port": "8080",
+          "tls_hostname": "app.example.com"
+        }
+      }
+    ]
+  }
+]

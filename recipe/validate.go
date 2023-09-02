@@ -262,6 +262,10 @@ func validateProcesses(ps []Process) hcl.Diagnostics {
 		if p.Replicas != nil && *p.Replicas < 1 {
 			diags = append(diags, errorAt(p.ReplicasRange, "Invalid replicas", "replicas must be at least 1."))
 		}
+		if p.Port != nil && p.Replicas != nil && *p.Replicas > 1 {
+			diags = append(diags, errorAt(p.ReplicasRange, "Replicas share a port",
+				"process %q listens on port %d, so only one replica can run on a server.", p.Name, *p.Port))
+		}
 	}
 	return diags
 }

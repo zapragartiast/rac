@@ -1,0 +1,56 @@
+---
+- name: Install repository prerequisites
+  ansible.builtin.apt:
+    name: [ca-certificates, python3-debian]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Add the PGDG repository
+  ansible.builtin.deb822_repository:
+    name: pgdg
+    types: deb
+    uris: https://apt.postgresql.org/pub/repos/apt
+    suites: "{{ ansible_facts['distribution_release'] }}-pgdg"
+    components: main
+    signed_by: https://www.postgresql.org/media/keys/ACCC4CF8.asc
+  register: pg_repo
+
+- name: Install PostgreSQL
+  ansible.builtin.apt:
+    name: "{{ ['postgresql-' ~ pg_series] + pg_packages }}"
+    state: present
+    update_cache: "{{ pg_repo.changed }}"
+
+- name: Keep PostgreSQL enabled and running
+  ansible.builtin.systemd_service:
+    name: postgresql
+    enabled: true
+    state: started
+
+# runuser instead of become: it needs neither sudo nor ACLs for temporary
+# files. The password travels on stdin, never on a command line.
+- name: Create the role and set its password
+  ansible.builtin.command:
+    cmd: runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres
+    stdin: |
+      SELECT 'CREATE ROLE {{ pg_user }} LOGIN'
+       WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ pg_user }}') \gexec
+      ALTER ROLE {{ pg_user }} PASSWORD '{{ rac_secrets.postgresql_password | replace("'", "''") }}';
+  changed_when: false
+  no_log: true
+
+- name: Create the database
+  ansible.builtin.command:
+    cmd: runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres
+    stdin: |
+      SELECT 'CREATE DATABASE {{ pg_database }} OWNER {{ pg_user }}'
+       WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ pg_database }}') \gexec
+  changed_when: false
+
+- name: Enable extensions
+  ansible.builtin.command:
+    cmd: "runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d {{ pg_database }}"
+    stdin: "CREATE EXTENSION IF NOT EXISTS {{ item }};"
+  loop: "{{ pg_extensions }}"
+  changed_when: false

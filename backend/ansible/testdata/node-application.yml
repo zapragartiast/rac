@@ -1,0 +1,53 @@
+[
+  {
+    "any_errors_fatal": true,
+    "gather_facts": true,
+    "hosts": "all",
+    "name": "Application",
+    "roles": [
+      {
+        "role": "app",
+        "vars": {
+          "rac_app": "app",
+          "rac_app_mode": "systemd",
+          "rac_build_commands": [
+            "npm ci",
+            "npm run build"
+          ],
+          "rac_env_names": [
+            "DATABASE_URL",
+            "NODE_ENV",
+            "REDIS_URL"
+          ],
+          "rac_image": "",
+          "rac_processes": [
+            {
+              "command": "node dist/server.js",
+              "name": "web",
+              "port": 3000,
+              "replicas": 1
+            },
+            {
+              "command": "node dist/worker.js",
+              "name": "worker",
+              "replicas": 2
+            }
+          ],
+          "rac_ref": "main",
+          "rac_release_commands": [
+            "npm run migrate"
+          ],
+          "rac_repository": "git@example.com:company/app.git",
+          "rac_root": "/opt/rac/app",
+          "rac_schedules": [
+            {
+              "command": "node dist/cleanup.js",
+              "name": "cleanup",
+              "on_calendar": "*-*-* 03:00:00"
+            }
+          ]
+        }
+      }
+    ]
+  }
+]

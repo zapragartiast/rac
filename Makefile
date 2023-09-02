@@ -18,7 +18,7 @@ nilaway:
 
 # Rewrite golden files after an intended change to diagnostics; review the diff.
 golden:
-	go test ./recipe ./resolve ./backend/tofu -update
+	go test ./recipe ./resolve ./backend/tofu ./backend/ansible -update
 
 tools:
 	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)

@@ -1,0 +1,27 @@
+---
+# Shared by the Host stack and TLS phases, so that re-running Host stack never
+# drops TLS from a site that already has a certificate.
+- name: Check for a certificate
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ nginx_server_name }}/fullchain.pem"
+  register: nginx_cert
+
+- name: Render the site configuration
+  ansible.builtin.template:
+    src: site.conf.j2
+    dest: "/etc/nginx/sites-available/rac-{{ nginx_site }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  register: nginx_conf
+
+- name: Enable the site
+  ansible.builtin.file:
+    src: "/etc/nginx/sites-available/rac-{{ nginx_site }}.conf"
+    dest: "/etc/nginx/sites-enabled/rac-{{ nginx_site }}.conf"
+    state: link
+  register: nginx_link
+
+- name: Test and apply the configuration
+  ansible.builtin.shell: nginx -t && systemctl reload-or-restart nginx
+  when: nginx_conf.changed or nginx_link.changed

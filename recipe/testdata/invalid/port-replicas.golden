@@ -1,0 +1,7 @@
+Error: Replicas share a port
+
+  on port-replicas.rcp line 25, in recipe "demo":
+  25:       replicas = 2
+
+process "web" listens on port 3000, so only one replica can run on a server.
+

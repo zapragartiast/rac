@@ -20,14 +20,14 @@ adapter "app-systemd" {
   provides = "app.processes"
   version  = "0.1.0"
   backend  = "ansible"
-  checksum = "sha256:789cedd30fd982cb89a10a9e85576e0455f1cec6bbf2d465cdda9d8e0ca64076"
+  checksum = "sha256:ae15d09f6beacc3375fad317d7fd087eaaf8d70f7fbc5e585bfe285234681a37"
 }
 
 adapter "certbot-cloudflare" {
   provides = "tls.certificate/cloudflare"
   version  = "0.1.0"
   backend  = "ansible"
-  checksum = "sha256:e3f020b7de86bee5ae008e07188f8d808df9e0557d0d8215ce2b7a6daac90c50"
+  checksum = "sha256:4e5a623c1ee89443303232a92fd86f88b675f747855a11cd7f404e8f4061fa5c"
 }
 
 adapter "cloudflare-dns" {
@@ -50,7 +50,7 @@ adapter "nginx-ubuntu" {
   provides = "proxy.nginx"
   version  = "0.1.0"
   backend  = "ansible"
-  checksum = "sha256:ef9362ad184cbb5f8f98e52a0bc2d6954a912aeadc0c214804739673e43a5d30"
+  checksum = "sha256:f1769573ab44a3cb344da093e1df854348a1f92e54ad6e1057dd114529526161"
 }
 
 adapter "node-ubuntu" {
@@ -58,7 +58,7 @@ adapter "node-ubuntu" {
   version  = "0.1.0"
   backend  = "ansible"
   resolved = "22.x"
-  checksum = "sha256:f62ad32b8dc51c5794ae92ac7e5961968614890388c67ee9816ffddd97276579"
+  checksum = "sha256:be0298dd04eb31d3c8af2453690de9265726c95b86276f07fa311645cefcc22a"
 }
 
 adapter "postgresql-pgdg" {
@@ -66,7 +66,7 @@ adapter "postgresql-pgdg" {
   version  = "0.1.0"
   backend  = "ansible"
   resolved = "18.x"
-  checksum = "sha256:355910f2e39eeff3ff7f29d23f4749d7b3c91f55e5a37461104e1b068c2ec3f9"
+  checksum = "sha256:41389f314c567e2b545a64510e97aaaf3381a2cf0129d39107fa381996e40d5c"
 }
 
 adapter "redis-ubuntu" {
@@ -74,5 +74,5 @@ adapter "redis-ubuntu" {
   version  = "0.1.0"
   backend  = "ansible"
   resolved = "8.x"
-  checksum = "sha256:b0e7e28ffa6f7fed748d7e4ba49df75be9801f1c397347f8656eb2856c837d6e"
+  checksum = "sha256:2a65b0e5700fb243882da365df6816f1840ca17811d55f56513cc2683307645f"
 }

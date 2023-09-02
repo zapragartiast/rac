@@ -1,0 +1,63 @@
+---
+- name: Install Git
+  ansible.builtin.apt:
+    name: git
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Resolve the ref to a commit
+  ansible.builtin.command: "git ls-remote {{ rac_repository }} {{ rac_ref }}"
+  environment:
+    GIT_SSH_COMMAND: ssh -o StrictHostKeyChecking=accept-new
+  register: app_ls_remote
+  changed_when: false
+
+- name: Name the release after its commit
+  ansible.builtin.set_fact:
+    app_commit: "{{ (app_ls_remote.stdout.split() | first) if app_ls_remote.stdout else rac_ref }}"
+    app_release_user: "rac-{{ rac_app }}"
+    app_release_prefix: "/bin/sh -c"
+
+- name: Fix the release directory
+  ansible.builtin.set_fact:
+    app_release_dir: "{{ rac_root }}/releases/{{ app_commit }}"
+
+- name: Fetch the source
+  ansible.builtin.git:
+    repo: "{{ rac_repository }}"
+    version: "{{ rac_ref }}"
+    dest: "{{ app_release_dir }}"
+    accept_newhostkey: true
+    update: false
+
+- name: Give the release to the application user
+  ansible.builtin.file:
+    path: "{{ app_release_dir }}"
+    state: directory
+    recurse: true
+    owner: "rac-{{ rac_app }}"
+    group: "rac-{{ rac_app }}"
+
+- name: Build once per release
+  ansible.builtin.shell: >-
+    systemd-run --wait --pipe --collect --quiet
+    -p User=rac-{{ rac_app }}
+    -p WorkingDirectory={{ app_release_dir }}
+    -p Environment=HOME={{ rac_root }}/home
+    /bin/sh -c {{ item | quote }}
+  args:
+    creates: "{{ app_release_dir }}/.rac-built-{{ ansible_loop.index }}"
+  loop: "{{ rac_build_commands }}"
+  loop_control:
+    extended: true
+
+- name: Record the completed build commands
+  ansible.builtin.file:
+    path: "{{ app_release_dir }}/.rac-built-{{ ansible_loop.index }}"
+    state: touch
+    modification_time: preserve
+    access_time: preserve
+  loop: "{{ rac_build_commands }}"
+  loop_control:
+    extended: true

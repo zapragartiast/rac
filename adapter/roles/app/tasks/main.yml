@@ -1,0 +1,174 @@
+---
+- name: Create the application user
+  ansible.builtin.user:
+    name: "rac-{{ rac_app }}"
+    system: true
+    home: "{{ rac_root }}/home"
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Create the application directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "rac-{{ rac_app }}"
+    group: "rac-{{ rac_app }}"
+    mode: "0755"
+  loop:
+    - "{{ rac_root }}"
+    - "{{ rac_root }}/home"
+    - "{{ rac_root }}/releases"
+    - "{{ rac_root }}/bin"
+
+- name: Create the configuration directory
+  ansible.builtin.file:
+    path: /etc/rac
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Render the environment
+  ansible.builtin.template:
+    src: env.j2
+    dest: "/etc/rac/{{ rac_app }}.env"
+    owner: root
+    group: root
+    mode: "0600"
+  register: app_env
+  no_log: true
+
+- name: Prepare the release from source
+  ansible.builtin.include_tasks: source.yml
+  when: rac_app_mode == 'systemd'
+
+- name: Prepare the release from an image
+  ansible.builtin.include_tasks: image.yml
+  when: rac_app_mode == 'container'
+
+- name: Run the release commands once per release
+  ansible.builtin.shell: >-
+    systemd-run --wait --pipe --collect --quiet
+    -p EnvironmentFile=/etc/rac/{{ rac_app }}.env
+    -p User={{ app_release_user }}
+    -p WorkingDirectory={{ app_release_dir }}
+    {{ app_release_prefix }} {{ (item | quote) if rac_app_mode == 'systemd' else item }}
+  args:
+    creates: "{{ app_release_dir }}/.rac-released-{{ ansible_loop.index }}"
+  loop: "{{ rac_release_commands }}"
+  loop_control:
+    extended: true
+  register: app_release
+
+- name: Record the completed release commands
+  ansible.builtin.file:
+    path: "{{ app_release_dir }}/.rac-released-{{ ansible_loop.index }}"
+    state: touch
+    modification_time: preserve
+    access_time: preserve
+  loop: "{{ rac_release_commands }}"
+  loop_control:
+    extended: true
+
+- name: Switch to the release atomically
+  ansible.builtin.shell: |
+    set -e
+    if [ "$(readlink {{ rac_root }}/current || true)" = "{{ app_release_dir }}" ]; then
+      echo unchanged
+      exit 0
+    fi
+    ln -s {{ app_release_dir }} {{ rac_root }}/current.new
+    mv -T {{ rac_root }}/current.new {{ rac_root }}/current
+    echo switched
+  register: app_switch
+  changed_when: "'switched' in app_switch.stdout"
+
+- name: Render process units
+  ansible.builtin.template:
+    src: process.service.j2
+    dest: "/etc/systemd/system/rac-{{ rac_app }}-{{ item.name }}@.service"
+    mode: "0644"
+  loop: "{{ rac_processes }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: app_units
+
+- name: Render process wrappers
+  ansible.builtin.copy:
+    dest: "{{ rac_root }}/bin/{{ item.name }}.sh"
+    mode: "0755"
+    content: |
+      #!/bin/sh
+      exec {{ item.command }}
+  loop: "{{ rac_processes + rac_schedules }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when: rac_app_mode == 'systemd'
+  register: app_wrappers
+
+- name: Render schedule services
+  ansible.builtin.template:
+    src: schedule.service.j2
+    dest: "/etc/systemd/system/rac-{{ rac_app }}-{{ item.name }}.service"
+    mode: "0644"
+  loop: "{{ rac_schedules }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: app_schedule_units
+
+- name: Render schedule timers
+  ansible.builtin.template:
+    src: schedule.timer.j2
+    dest: "/etc/systemd/system/rac-{{ rac_app }}-{{ item.name }}.timer"
+    mode: "0644"
+  loop: "{{ rac_schedules }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: app_timers
+
+- name: Work out the desired units
+  ansible.builtin.set_fact:
+    app_instances: "{{ lookup('ansible.builtin.template', 'instances.j2') | trim | split('\n') | select | list }}"
+    app_timer_names: "{{ rac_schedules | map(attribute='name') | map('regex_replace', '^(.*)$', 'rac-' ~ rac_app ~ '-\\1.timer') | list }}"
+
+- name: List running instances
+  ansible.builtin.command: systemctl list-units --all --plain --no-legend --type=service "rac-{{ rac_app }}-*@*"
+  register: app_running
+  changed_when: false
+
+- name: List timers
+  ansible.builtin.command: systemctl list-unit-files --no-legend --type=timer "rac-{{ rac_app }}-*"
+  register: app_listed_timers
+  changed_when: false
+
+- name: Stop instances the Recipe no longer declares
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ app_running.stdout_lines | map('split') | map('first') | list | difference(app_instances) }}"
+
+- name: Stop timers the Recipe no longer declares
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    enabled: false
+  loop: "{{ app_listed_timers.stdout_lines | map('split') | map('first') | list | difference(app_timer_names) }}"
+
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+- name: Run the declared instances
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: "{{ 'restarted' if (app_env.changed or app_switch.changed or app_units.changed or app_wrappers.changed) else 'started' }}"
+  loop: "{{ app_instances }}"
+
+- name: Run the declared timers
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: "{{ app_timer_names }}"
