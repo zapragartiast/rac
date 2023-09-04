@@ -36,15 +36,22 @@ func PathFor(recipePath string) string {
 // LoadOrCreate loads the key at path, generating an ed25519 key first when
 // none exists. A private key readable by others is refused.
 func LoadOrCreate(path string) (*Key, error) {
-	fi, err := os.Stat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		if err := generate(path); err != nil {
 			return nil, err
 		}
-	case err != nil:
+	}
+	return Load(path)
+}
+
+// Load loads the existing key at path. A private key readable by others is
+// refused.
+func Load(path string) (*Key, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
 		return nil, err
-	case fi.Mode().Perm()&0o077 != 0:
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
 		return nil, fmt.Errorf("deploy key %s is accessible by other users (mode %v); run chmod 600", path, fi.Mode().Perm())
 	}
 	return load(path)

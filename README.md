@@ -8,7 +8,7 @@ Design: *Recipe as Code (RaC): Concept & Architecture* v0.2 (Claude Docs).
 
 ## Status
 
-Early MVP work towards v0.3. Implemented so far:
+MVP towards v0.3. Implemented:
 
 - `rcp validate [recipe.rcp]` parses a Recipe (HCL) and validates it against
   the schema. It makes no network calls.
@@ -25,11 +25,20 @@ Early MVP work towards v0.3. Implemented so far:
   change (no-op, in-place, restart, replace, migrate, forbidden) and orders the
   work into phases. It changes no infrastructure and never writes state.
 - `rcp deploy plan.json [--recipe recipe.rcp] [--approve-replace]` runs a
-  saved plan through Infrastructure, Wait for host, Host stack, TLS and
-  Application, and stops before Evaluate. It refuses a stale plan and ungated
+  saved plan through Infrastructure, Wait for host, Host stack, TLS, Application
+  and Evaluate. Only a passing evaluation records the deployment as applied and
+  marks it READY; a failure marks it FAILED. Every run that started leaves a
+  receipt in `.rac/receipts/` and in the state store. It refuses a stale plan and ungated
   changes, checks credentials and secrets before creating anything, holds a
   per-deployment lease, stops if OpenTofu would delete anything the RaC plan
   did not approve, and pins the host key on first contact.
+- `rcp status [name] [--recipe recipe.rcp]` shows the lifecycle state, the last
+  order, evaluation and drift report from the state store. No network.
+- `rcp evaluate [name] [--recipe recipe.rcp]` runs the derived and explicit
+  checks once. It only reads, and needs no provider credentials or secrets.
+- `rcp reconcile [name] [--recipe recipe.rcp]` reports drift using a backend
+  plan, check-mode playbooks and the checks. It repairs nothing: v0.3 has report
+  mode only. A Recipe following a branch reports drift when that branch moves.
 
 Credentials come from `HCLOUD_TOKEN` and `CLOUDFLARE_API_TOKEN`; secrets come
 from `RAC_SECRET_*` variables named after their path, so
@@ -44,7 +53,8 @@ make build
 ./bin/rcp validate examples/webapp-production.rcp
 ```
 
-Exit codes: `0` valid, `1` the Recipe has errors, `2` wrong invocation.
+Exit codes: `0` valid, `1` the Recipe has errors, an evaluation failed, or drift
+was found, `2` wrong invocation or a run that could not finish.
 
 ## Layout
 
@@ -61,13 +71,15 @@ Exit codes: `0` valid, `1` the Recipe has errors, `2` wrong invocation.
 | `model` | Desired model: the Recipe and its resolution as resources |
 | `plan` | Diff, change classes and gates, phases, plan file |
 | `plan/classify.go` | Change classification rules, readable as a table |
-| `state` | Orchestration state store (SQLite, pure Go): applied model, phase records, outputs, lease |
+| `state` | Orchestration state store (SQLite, pure Go): applied model, phase records, outputs, lease, orders, lifecycle, evaluation and drift history |
 | `backend/tofu` | OpenTofu adapters (Hetzner, Cloudflare), workspace rendering, runner, delete guardrail |
 | `backend/ansible` | Host workspace rendering, secrets for a phase, ansible-playbook runner |
-| `backend/sshhost` | Waiting for SSH and cloud-init, host key pinning |
+| `backend/sshhost` | Waiting for SSH and cloud-init, host key pinning, connections for checks |
 | `adapter/roles` | Ansible roles embedded in the binary; part of each adapter's checksum |
 | `secrets` | secret() resolution; environment variables for now |
-| `deploy` | Approval gates (`ApprovedPlan`), stale-plan check, preflight, phase executor |
+| `evaluate` | Derived and explicit checks; they only read |
+| `receipt` | The record of one Order, as JSON and for a terminal |
+| `deploy` | Approval gates (`ApprovedPlan`), stale-plan check, preflight, phase executor, drift report |
 | `internal/deploykey` | The dedicated ed25519 deploy key in `.rac/deploy_key` |
 | `recipe/testdata/invalid` | Invalid Recipes with golden diagnostics |
 | `examples` | Valid example Recipes, checked by tests and CI |

@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"time"
 
@@ -20,6 +20,7 @@ import (
 	"radiant/rac/backend/sshhost"
 	"radiant/rac/backend/tofu"
 	"radiant/rac/deploy"
+	"radiant/rac/evaluate"
 	"radiant/rac/internal/deploykey"
 	"radiant/rac/plan"
 	"radiant/rac/resolve"
@@ -37,6 +38,25 @@ var hostWaiter = func(ctx context.Context, key ssh.Signer, host, pinned string) 
 		Timeout: 10 * time.Minute, Interval: 5 * time.Second,
 	})
 }
+
+// hostProber connects to a deployed host for checks; tests replace it.
+var hostProber = func(ctx context.Context, key ssh.Signer, host, hostKey string) (evaluate.Prober, func(), error) {
+	if host == "" || hostKey == "" {
+		return nil, nil, errors.New("the host address or host key is missing from the output store")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	conn, err := sshhost.Connect(ctx, sshhost.Target{
+		Addr: net.JoinHostPort(host, "22"), User: "root", Signer: key, Pinned: hostKey,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return evaluate.System{Conn: conn}, func() { _ = conn.Close() }, nil
+}
+
+// deployChecks retries for five minutes: DNS propagates and processes start.
+var deployChecks = evaluate.Options{Attempts: 30, Interval: 10 * time.Second}
 
 // getenv reads provider credentials; tests replace it.
 var getenv = os.Getenv
@@ -59,7 +79,9 @@ Secrets come from RAC_SECRET_* variables, named after their path:
 secret("production/app/postgres") reads RAC_SECRET_PRODUCTION_APP_POSTGRES.
 They are used for the phase that needs them and never stored.
 
-This build runs every phase up to Application and stops before Evaluate.`,
+The last phase evaluates the deployment. Only a passing evaluation records it
+as applied and marks it READY; any failure marks it FAILED. Either way a receipt
+is written to .rac/receipts and the exit code is 1 when evaluation fails.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDeploy(cmd, args[0], recipePath, f, approvals)
@@ -115,16 +137,39 @@ func runDeploy(cmd *cobra.Command, planPath, recipePath string, f lockFlags, app
 	if err != nil {
 		return err
 	}
-	host, _ := os.Hostname()
-	workDir, err := filepath.Abs(filepath.Join(filepath.Dir(recipePath), ".rac"))
+	ex, err := executorFor(cmd, st, key, recipePath)
 	if err != nil {
 		return err
+	}
+	ex.Evaluation = deployChecks
+	report, runErr := ex.Run(context.WithoutCancel(ctx), approved)
+	w := cmd.OutOrStdout()
+	_, _ = fmt.Fprintf(w, "Deploy key %s\n\n", key.Fingerprint)
+	if report != nil {
+		report.Receipt.Render(w)
+	}
+	if errors.Is(runErr, deploy.ErrEvaluationFailed) {
+		return errInvalid
+	}
+	return runErr
+}
+
+// executorFor builds the executor all commands that reach a deployment share.
+func executorFor(cmd *cobra.Command, st *state.Store, key *deploykey.Key, recipePath string) (*deploy.Executor, error) {
+	workDir, err := filepath.Abs(filepath.Join(filepath.Dir(recipePath), ".rac"))
+	if err != nil {
+		return nil, err
 	}
 	keyPath, err := filepath.Abs(key.Path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	ex := &deploy.Executor{
+	host, _ := os.Hostname()
+	actor := host
+	if u, err := user.Current(); err == nil {
+		actor = u.Username + "@" + host
+	}
+	return &deploy.Executor{
 		Store:   st,
 		WorkDir: workDir,
 		Runner:  runnerFor,
@@ -132,23 +177,20 @@ func runDeploy(cmd *cobra.Command, planPath, recipePath string, f lockFlags, app
 		Waiter: func(ctx context.Context, host, pinned string) (string, error) {
 			return hostWaiter(ctx, key.Signer, host, pinned)
 		},
+		Prober: func(ctx context.Context, host, hostKey string) (evaluate.Prober, func(), error) {
+			return hostProber(ctx, key.Signer, host, hostKey)
+		},
 		Secrets:   secrets.Env{Getenv: getenv},
 		Registry:  adapter.Builtin(),
 		DeployKey: key.Public,
 		KeyPath:   keyPath,
+		Actor:     actor,
 		Owner:     fmt.Sprintf("%s:%d", host, os.Getpid()),
 		LeaseTTL:  time.Hour,
 		Now:       time.Now,
 		Getenv:    getenv,
 		Log:       cmd.ErrOrStderr(),
-	}
-	report, runErr := ex.Run(context.WithoutCancel(ctx), approved)
-	printReport(cmd.OutOrStdout(), p, report, key.Fingerprint)
-	if errors.Is(runErr, deploy.ErrIncomplete) {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "\n%s\n", runErr)
-		return errInvalid
-	}
-	return runErr
+	}, nil
 }
 
 func runnerFor(name string) (tofu.Runner, error) {
@@ -181,24 +223,4 @@ func ansibleRunner() (ansible.Runner, error) {
 		bin = path
 	}
 	return ansible.Runner{Binary: bin, Exec: tofuExec, Env: os.Environ()}, nil
-}
-
-func printReport(w io.Writer, p *plan.Plan, r *deploy.Report, keyFingerprint string) {
-	_, _ = fmt.Fprintf(w, "Recipe     %s@%s\n", p.Recipe.Name, p.Recipe.Version)
-	_, _ = fmt.Fprintf(w, "Deploy key %s\n\n", keyFingerprint)
-	if r == nil {
-		return
-	}
-	for _, ph := range r.Phases {
-		detail := ""
-		if ph.Detail != "" {
-			detail = "  " + ph.Detail
-		}
-		_, _ = fmt.Fprintf(w, "Phase %d  %-15s %-10s %s%s\n", ph.Phase.Number, ph.Phase.Name, ph.Phase.Backend, ph.Status, detail)
-	}
-	status := "DEPLOYING"
-	if r.Complete {
-		status = "READY"
-	}
-	_, _ = fmt.Fprintf(w, "\nStatus     %s\n", status)
 }

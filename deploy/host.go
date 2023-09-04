@@ -22,9 +22,8 @@ const cloudflareTokenEnv = "CLOUDFLARE_API_TOKEN" //nolint:gosec // a variable n
 
 // preflight finds what a run would fail on later, before it creates anything:
 // a server that bills by the hour should not exist because a secret was unset.
-func (e *Executor) preflight(ap *ApprovedPlan) error {
+func (e *Executor) preflight(name string, m model.Model) error {
 	var problems []string
-	m := ap.plan.Desired
 
 	var infra []model.Resource
 	for _, r := range m.Resources {
@@ -32,7 +31,7 @@ func (e *Executor) preflight(ap *ApprovedPlan) error {
 			infra = append(infra, r)
 		}
 	}
-	ws, err := tofu.Render(infra, tofu.Inputs{Recipe: ap.plan.Recipe.Name, DeployKey: e.DeployKey})
+	ws, err := tofu.Render(infra, tofu.Inputs{Recipe: name, DeployKey: e.DeployKey})
 	if err != nil {
 		return err
 	}
@@ -127,43 +126,66 @@ func (e *Executor) configureHost(ctx context.Context, ap *ApprovedPlan, ph plan.
 		return res, err
 	}
 
-	stored, err := e.Store.Outputs(ctx, p.Recipe.Name)
+	run, err := e.prepareHost(ctx, p.Recipe.Name, ph, p.Desired, book)
+	defer run.cleanup()
 	if err != nil {
-		return e.failPhase(ctx, res, rec, err, nil)
+		return e.failPhase(ctx, res, rec, err, run.secrets)
+	}
+
+	e.logf("Phase %d  %s (%s): run", ph.Number, ph.Name, ph.Backend)
+	if err := run.runner.Run(ctx, run.dir, ansible.PlaybookName(ph.Stage), run.file); err != nil {
+		return e.failPhase(ctx, res, rec, err, run.secrets)
+	}
+	if err := e.Store.SetOutputs(ctx, p.Recipe.Name, run.public); err != nil {
+		return e.failPhase(ctx, res, rec, err, run.secrets)
+	}
+	res.Status = "applied"
+	res.Detail = leftInstalled(p, ph)
+	return res, e.finishPhase(ctx, rec)
+}
+
+// hostRun is a host workspace ready for one playbook.
+type hostRun struct {
+	runner ansible.Runner
+	dir    string
+	// file holds the secrets for the run; cleanup removes it.
+	file string
+	// secrets lists the secret values, for redaction.
+	secrets []string
+	public  map[string]string
+}
+
+func (h hostRun) cleanup() {
+	if h.file != "" {
+		_ = os.Remove(h.file)
+	}
+}
+
+// prepareHost resolves secrets and renders the workspace. It returns what it
+// has so far even on an error, so the caller can redact and clean up.
+func (e *Executor) prepareHost(ctx context.Context, name string, ph plan.Phase, m model.Model, book []byte) (hostRun, error) {
+	var run hostRun
+	stored, err := e.Store.Outputs(ctx, name)
+	if err != nil {
+		return run, err
 	}
 	token := ""
 	if ph.Stage == plan.StageTLS {
 		token = e.Getenv(cloudflareTokenEnv)
 	}
-	sec, err := ansible.BuildSecrets(p.Desired, stored, e.Secrets.Resolve, token)
+	sec, err := ansible.BuildSecrets(m, stored, e.Secrets.Resolve, token)
 	if err != nil {
-		return e.failPhase(ctx, res, rec, err, nil)
+		return run, err
 	}
-	dir, err := e.writeHostWorkspace(ph, p.Desired, stored, book)
-	if err != nil {
-		return e.failPhase(ctx, res, rec, err, sec.Values)
+	run.secrets, run.public = sec.Values, sec.Public
+	if run.dir, err = e.writeHostWorkspace(ph, m, stored, book); err != nil {
+		return run, err
 	}
-	runner, err := e.Ansible()
-	if err != nil {
-		return e.failPhase(ctx, res, rec, err, sec.Values)
+	if run.runner, err = e.Ansible(); err != nil {
+		return run, err
 	}
-
-	file, err := ansible.WriteSecretsFile(sec.Vars)
-	if err != nil {
-		return e.failPhase(ctx, res, rec, err, sec.Values)
-	}
-	defer func() { _ = os.Remove(file) }()
-
-	e.logf("Phase %d  %s (%s): run", ph.Number, ph.Name, ph.Backend)
-	if err := runner.Run(ctx, dir, ansible.PlaybookName(ph.Stage), file); err != nil {
-		return e.failPhase(ctx, res, rec, err, sec.Values)
-	}
-	if err := e.Store.SetOutputs(ctx, p.Recipe.Name, sec.Public); err != nil {
-		return e.failPhase(ctx, res, rec, err, sec.Values)
-	}
-	res.Status = "applied"
-	res.Detail = leftInstalled(p, ph)
-	return res, e.finishPhase(ctx, rec)
+	run.file, err = ansible.WriteSecretsFile(sec.Vars)
+	return run, err
 }
 
 // leftInstalled names what the plan removes but the roles do not uninstall.

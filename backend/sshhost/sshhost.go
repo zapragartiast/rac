@@ -64,12 +64,71 @@ func Wait(ctx context.Context, t Target) (string, error) {
 }
 
 func attempt(ctx context.Context, t Target) (string, error) {
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", t.Addr)
+	client, seen, err := dial(ctx, t)
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = conn.Close() }()
+	defer func() { _ = client.Close() }()
+
+	session, err := client.NewSession()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = session.Close() }()
+	var stderr bytes.Buffer
+	session.Stderr = &stderr
+	if err := session.Run(waitScript); err != nil {
+		return "", fmt.Errorf("cloud-init: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return seen, nil
+}
+
+// Conn is an open connection to a host, for running read-only checks.
+type Conn struct {
+	client *ssh.Client
+}
+
+// Connect opens a connection. Pinned must be set: unlike Wait, nothing here
+// may trust a key it has not seen before.
+func Connect(ctx context.Context, t Target) (*Conn, error) {
+	if t.Pinned == "" {
+		return nil, errors.New("connecting needs a pinned host key")
+	}
+	client, _, err := dial(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	return &Conn{client: client}, nil
+}
+
+// Run runs a command and reports a non-zero exit as an error.
+func (c *Conn) Run(ctx context.Context, cmd string) error {
+	session, err := c.client.NewSession()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = session.Close() }()
+	done := make(chan error, 1)
+	go func() { done <- session.Run(cmd) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Close closes the connection.
+func (c *Conn) Close() error { return c.client.Close() }
+
+// dial opens an authenticated client and returns the host key it saw.
+func dial(ctx context.Context, t Target) (*ssh.Client, string, error) {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", t.Addr)
+	if err != nil {
+		return nil, "", err
+	}
+	// Only the handshake is bound by the context's deadline.
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
@@ -91,25 +150,14 @@ func attempt(ctx context.Context, t Target) (string, error) {
 	}
 	c, chans, reqs, err := ssh.NewClientConn(conn, t.Addr, cfg)
 	if err != nil {
+		_ = conn.Close()
 		if keyErr != nil {
-			return "", keyErr
+			return nil, "", keyErr
 		}
-		return "", err
+		return nil, "", err
 	}
-	client := ssh.NewClient(c, chans, reqs)
-	defer func() { _ = client.Close() }()
-
-	session, err := client.NewSession()
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = session.Close() }()
-	var stderr bytes.Buffer
-	session.Stderr = &stderr
-	if err := session.Run(waitScript); err != nil {
-		return "", fmt.Errorf("cloud-init: %w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	return seen, nil
+	_ = conn.SetDeadline(time.Time{})
+	return ssh.NewClient(c, chans, reqs), seen, nil
 }
 
 func fingerprint(authorized string) string {

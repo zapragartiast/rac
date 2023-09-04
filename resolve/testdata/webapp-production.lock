@@ -20,7 +20,7 @@ adapter "app-systemd" {
   provides = "app.processes"
   version  = "0.1.0"
   backend  = "ansible"
-  checksum = "sha256:ae15d09f6beacc3375fad317d7fd087eaaf8d70f7fbc5e585bfe285234681a37"
+  checksum = "sha256:5c90371add8cb29db27ba73d3cd72441720747893afe259555148db01a6938f9"
 }
 
 adapter "certbot-cloudflare" {

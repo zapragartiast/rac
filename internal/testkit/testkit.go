@@ -4,8 +4,10 @@ package testkit
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"radiant/rac/backend"
 )
@@ -77,3 +79,56 @@ const CreateAll = `{"resource_changes": [
   {"address": "hcloud_server.server", "change": {"actions": ["create"]}},
   {"address": "cloudflare_dns_record.domain", "change": {"actions": ["create"]}}
 ]}`
+
+// Prober is a scripted evaluate.Prober. Everything answers healthily unless a
+// field says otherwise.
+type Prober struct {
+	mu sync.Mutex
+	// FailRemote fails remote commands containing any of these strings.
+	FailRemote []string
+	Addrs      []string
+	LookupErr  error
+	Expiry     time.Time
+	TLSErr     error
+	Status     int
+	HTTPErr    error
+	Commands   []string
+	URLs       []string
+}
+
+// Remote implements evaluate.Prober.
+func (p *Prober) Remote(_ context.Context, cmd string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.Commands = append(p.Commands, cmd)
+	for _, f := range p.FailRemote {
+		if strings.Contains(cmd, f) {
+			return errors.New("exit status 1")
+		}
+	}
+	return nil
+}
+
+// LookupHost implements evaluate.Prober.
+func (p *Prober) LookupHost(context.Context, string) ([]string, error) {
+	return p.Addrs, p.LookupErr
+}
+
+// TLSExpiry implements evaluate.Prober.
+func (p *Prober) TLSExpiry(context.Context, string) (time.Time, error) {
+	return p.Expiry, p.TLSErr
+}
+
+// HTTPStatus implements evaluate.Prober.
+func (p *Prober) HTTPStatus(_ context.Context, url string) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.URLs = append(p.URLs, url)
+	return p.Status, p.HTTPErr
+}
+
+// HealthyProber answers like a deployment that passes every check, as seen at
+// now, with the address in Outputs.
+func HealthyProber(now time.Time) *Prober {
+	return &Prober{Addrs: []string{"203.0.113.10"}, Expiry: now.Add(60 * 24 * time.Hour), Status: 200}
+}

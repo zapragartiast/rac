@@ -2,9 +2,9 @@
 // .rac/state.db. It holds RaC's own facts only; infrastructure state stays
 // with OpenTofu or Terraform, and secrets stay in the secret manager.
 //
-// So far it records the last applied model of each deployment, which the
-// planner diffs against. Runs, phase records and the deployment lease arrive
-// with the executor.
+// It records the last applied model of each deployment (which the planner
+// diffs against), phase records, outputs, orders with their receipts, the
+// lifecycle state, and a bounded history of evaluations and drift reports.
 package state
 
 import (
@@ -55,6 +55,37 @@ var migrations = []string{
 		deployment TEXT PRIMARY KEY,
 		owner      TEXT NOT NULL,
 		expires_at TEXT NOT NULL
+	);`,
+	`CREATE TABLE orders (
+		id             INTEGER PRIMARY KEY AUTOINCREMENT,
+		deployment     TEXT NOT NULL,
+		actor          TEXT NOT NULL,
+		recipe_version TEXT NOT NULL,
+		lock_digest    TEXT NOT NULL,
+		plan_digest    TEXT NOT NULL,
+		started_at     TEXT NOT NULL,
+		finished_at    TEXT NOT NULL DEFAULT '',
+		status         TEXT NOT NULL DEFAULT '',
+		receipt        TEXT NOT NULL DEFAULT ''
+	);
+	CREATE TABLE evaluations (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		deployment TEXT NOT NULL,
+		at         TEXT NOT NULL,
+		ok         INTEGER NOT NULL,
+		results    TEXT NOT NULL
+	);
+	CREATE TABLE drift_reports (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		deployment TEXT NOT NULL,
+		at         TEXT NOT NULL,
+		drifted    INTEGER NOT NULL,
+		report     TEXT NOT NULL
+	);
+	CREATE TABLE lifecycle (
+		deployment TEXT PRIMARY KEY,
+		state      TEXT NOT NULL,
+		updated_at TEXT NOT NULL
 	);`,
 }
 

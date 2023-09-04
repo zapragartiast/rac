@@ -158,3 +158,26 @@ func TestWrongDeployKeyTimesOut(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestConnectRunsCommandsAndNeedsAPin(t *testing.T) {
+	key := signer(t)
+	s := startServer(t, key.PublicKey(), 0, 3)
+	ctx := context.Background()
+	if _, err := sshhost.Connect(ctx, target(s, key, "")); err == nil {
+		t.Fatal("connecting without a pinned key must be refused")
+	}
+	if _, err := sshhost.Connect(ctx, target(s, key, authorized(signer(t)))); !errors.Is(err, sshhost.ErrHostKeyChanged) {
+		t.Fatalf("wrong pin: %v", err)
+	}
+	c, err := sshhost.Connect(ctx, target(s, key, authorized(s.hostKey)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if err := c.Run(ctx, "true"); err != nil {
+		t.Errorf("first command: %v", err)
+	}
+	if err := c.Run(ctx, "false"); err == nil {
+		t.Error("a non-zero exit must be an error")
+	}
+}

@@ -12,6 +12,7 @@
     GIT_SSH_COMMAND: ssh -o StrictHostKeyChecking=accept-new
   register: app_ls_remote
   changed_when: false
+  check_mode: false
 
 - name: Name the release after its commit
   ansible.builtin.set_fact:

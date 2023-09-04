@@ -299,3 +299,35 @@ func TestRedisConfigRendersPasswordOnlyWhenSet(t *testing.T) {
 		t.Errorf("config:\n%s", with)
 	}
 }
+
+// The drift report depends on the default callback's format, so this reads it
+// from the real program. The play only touches a temporary path, and in check
+// mode it must not create it.
+func TestCheckReadsRealOutput(t *testing.T) {
+	bin := requireAnsible(t)
+	dir := workspace(t)
+	target := filepath.Join(t.TempDir(), "would-exist")
+	book := "- hosts: localhost\n  connection: local\n  gather_facts: false\n  tasks:\n" +
+		"    - name: Unchanged\n      ansible.builtin.command: /usr/bin/true\n      changed_when: false\n" +
+		"    - name: Would write the file\n      ansible.builtin.copy:\n        dest: " + target + "\n        content: x\n"
+	if err := os.WriteFile(filepath.Join(dir, "check.yml"), []byte(book), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := ansible.WriteSecretsFile(map[string]any{"unused": "value"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(file) }()
+
+	r := ansible.Runner{Binary: bin, Exec: backend.SystemExec{}, Env: append(os.Environ(), "ANSIBLE_LOCALHOST_WARNING=False")}
+	tasks, err := r.Check(context.Background(), dir, "check.yml", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(tasks, ",") != "Would write the file" {
+		t.Errorf("tasks = %q", tasks)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Error("check mode must not write")
+	}
+}

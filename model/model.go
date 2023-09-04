@@ -51,6 +51,16 @@ type Model struct {
 	Recipe    string     `json:"recipe"`
 	Version   string     `json:"version"`
 	Resources []Resource `json:"resources"`
+	// Checks are the explicit checks of the Recipe's evaluate block. They
+	// judge the deployment and change nothing, so they are not resources.
+	Checks []HTTPCheck `json:"checks,omitempty"`
+}
+
+// HTTPCheck requests a path on the application and expects a status code.
+type HTTPCheck struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Expect int    `json:"expect"`
 }
 
 // Get returns the resource with the given ID.
@@ -107,6 +117,12 @@ func Build(r *recipe.Recipe, src []byte, res *resolve.Result) Model {
 	}
 	if a := r.Application; a != nil {
 		addApplication(&m, a, src, bind[`application "`+a.Name+`"`])
+	}
+
+	if r.Evaluate != nil {
+		for _, c := range r.Evaluate.HTTP {
+			m.Checks = append(m.Checks, HTTPCheck{Name: c.Name, Path: c.Path, Expect: c.Expect})
+		}
 	}
 
 	// Single-server topology: everything runs on the server, so replacing the

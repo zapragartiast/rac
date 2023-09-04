@@ -137,3 +137,72 @@ func TestPhasesAndOutputs(t *testing.T) {
 		t.Fatalf("outputs %v, %v", out, err)
 	}
 }
+
+func TestLifecycleTransitions(t *testing.T) {
+	for _, tc := range []struct {
+		from state.Lifecycle
+		ok   bool
+		want state.Lifecycle
+	}{
+		{state.Ready, true, state.Healthy},
+		{state.Ready, false, state.Degraded},
+		{state.Healthy, false, state.Degraded},
+		{state.Degraded, true, state.Healthy},
+		{state.Failed, true, state.Failed},
+		{state.Deploying, true, state.Deploying},
+		{state.Pending, false, state.Pending},
+	} {
+		if got := tc.from.AfterObservation(tc.ok); got != tc.want {
+			t.Errorf("%s, ok=%v: got %s, want %s", tc.from, tc.ok, got, tc.want)
+		}
+	}
+}
+
+func TestOrdersAndHistory(t *testing.T) {
+	ctx := context.Background()
+	st, err := state.Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	now := time.Date(2026, 11, 7, 10, 0, 0, 0, time.UTC)
+
+	if l, err := st.GetLifecycle(ctx, "app"); err != nil || l != state.Pending {
+		t.Fatalf("default lifecycle = %s, %v", l, err)
+	}
+	if err := st.SetLifecycle(ctx, "app", state.Ready, now); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := st.GetLifecycle(ctx, "app"); l != state.Ready {
+		t.Errorf("lifecycle = %s", l)
+	}
+
+	id, err := st.NewOrder(ctx, state.Order{Deployment: "app", Actor: "zapra", RecipeVersion: "1.0.0", LockDigest: "l", PlanDigest: "p", StartedAt: now})
+	if err != nil || id != 1 {
+		t.Fatalf("order %d, %v", id, err)
+	}
+	if err := st.FinishOrder(ctx, id, "READY", `{"x":1}`, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	o, err := st.LastOrder(ctx, "app")
+	if err != nil || o == nil || o.Status != "READY" || o.Actor != "zapra" || o.Receipt != `{"x":1}` {
+		t.Fatalf("order = %+v, %v", o, err)
+	}
+
+	for i := range 205 {
+		if err := st.RecordEvaluation(ctx, "app", state.Observation{At: now.Add(time.Duration(i)), OK: i%2 == 0, Data: "{}"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.RecordDrift(ctx, "app", state.Observation{At: now, OK: true, Data: "{}"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ev, err := st.LastEvaluation(ctx, "app")
+	if err != nil || ev == nil || !ev.OK {
+		t.Fatalf("evaluation = %+v, %v", ev, err)
+	}
+	dr, err := st.LastDrift(ctx, "app")
+	if err != nil || dr == nil || !dr.OK {
+		t.Fatalf("drift = %+v, %v", dr, err)
+	}
+}

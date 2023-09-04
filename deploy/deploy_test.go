@@ -2,9 +2,11 @@ package deploy_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"radiant/rac/backend/sshhost"
 	"radiant/rac/backend/tofu"
 	"radiant/rac/deploy"
+	"radiant/rac/evaluate"
 	"radiant/rac/internal/testkit"
 	"radiant/rac/model"
 	"radiant/rac/plan"
@@ -59,6 +62,7 @@ type rig struct {
 	dir   string
 	// pinned records what the waiter was asked to verify.
 	pinned []string
+	prober *testkit.Prober
 }
 
 func newRig(t *testing.T, responses map[string]testkit.Response) *rig {
@@ -71,7 +75,7 @@ func newRig(t *testing.T, responses map[string]testkit.Response) *rig {
 	t.Cleanup(func() { _ = st.Close() })
 	fake := &testkit.Tofu{Responses: responses}
 	now := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
-	r := &rig{store: st, fake: fake, dir: dir}
+	r := &rig{store: st, fake: fake, dir: dir, prober: testkit.HealthyProber(now)}
 	r.ex = &deploy.Executor{
 		Store:   st,
 		WorkDir: dir,
@@ -85,6 +89,10 @@ func newRig(t *testing.T, responses map[string]testkit.Response) *rig {
 			r.pinned = append(r.pinned, pinned)
 			return testHostKey, nil
 		},
+		Prober: func(context.Context, string, string) (evaluate.Prober, func(), error) {
+			return r.prober, func() {}, nil
+		},
+		Actor:     "tester@host",
 		Secrets:   secrets.Env{Getenv: func(string) string { return testPassword }},
 		Registry:  adapter.Builtin(),
 		KeyPath:   filepath.Join(dir, "deploy_key"),
@@ -110,19 +118,19 @@ func approve(t *testing.T, p *plan.Plan, a deploy.Approvals) *deploy.ApprovedPla
 	return ap
 }
 
-func TestRunsEveryPhaseUpToEvaluate(t *testing.T) {
+func TestRunsEveryPhaseThroughEvaluate(t *testing.T) {
 	r := newRig(t, allPhases)
 	rep, err := r.ex.Run(context.Background(), approve(t, newPlan(t, nil), deploy.Approvals{}))
-	if !errors.Is(err, deploy.ErrIncomplete) || !strings.Contains(err.Error(), "Evaluate") {
-		t.Fatalf("expected to stop before Evaluate, got %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if got := r.fake.Called(); got != "init plan show apply output host-stack.yml tls.yml application.yml" {
 		t.Errorf("calls = %q", got)
 	}
-	if rep == nil || len(rep.Phases) != 6 {
+	if rep == nil || len(rep.Phases) != 6 || !rep.Complete {
 		t.Fatalf("report = %+v", rep)
 	}
-	want := []string{"applied", "ready", "applied", "applied", "applied", "not run"}
+	want := []string{"applied", "ready", "applied", "applied", "applied", "ok"}
 	for i, ph := range rep.Phases {
 		if ph.Status != want[i] {
 			t.Errorf("phase %d (%s) = %s, want %s", i+1, ph.Phase.Name, ph.Status, want[i])
@@ -142,14 +150,254 @@ func TestRunsEveryPhaseUpToEvaluate(t *testing.T) {
 			t.Errorf("output %s = %q, want %q", name, out[name], v)
 		}
 	}
-	for _, phase := range []string{"Infrastructure", "Wait for host", "Host stack", "TLS", "Application"} {
+	for _, phase := range []string{"Infrastructure", "Wait for host", "Host stack", "TLS", "Application", "Evaluate"} {
 		rec, err := r.store.LastPhase(ctx, "webapp-production", phase)
 		if err != nil || rec == nil || rec.Status != state.PhaseSucceeded {
 			t.Errorf("phase record %s = %+v, %v", phase, rec, err)
 		}
 	}
+	if applied, _ := r.store.LastApplied(ctx, "webapp-production"); applied == nil {
+		t.Error("a passing deploy must be recorded as applied")
+	}
+	if life, _ := r.store.GetLifecycle(ctx, "webapp-production"); life != state.Ready {
+		t.Errorf("lifecycle = %s", life)
+	}
+	order, err := r.store.LastOrder(ctx, "webapp-production")
+	if err != nil || order == nil {
+		t.Fatalf("order = %+v, %v", order, err)
+	}
+	if order.Status != "READY" || order.Actor != "tester@host" || !strings.HasPrefix(order.PlanDigest, "sha256:") {
+		t.Errorf("order = %+v", order)
+	}
+	var receipt struct {
+		Order      int64  `json:"order"`
+		Host       string `json:"host"`
+		Status     string `json:"status"`
+		Evaluation struct {
+			Derived  int `json:"derived"`
+			Explicit int `json:"explicit"`
+		} `json:"evaluation"`
+	}
+	raw, err := os.ReadFile(filepath.Join(r.dir, "receipts", "1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != order.Receipt {
+		t.Error("the receipt file and the stored receipt differ")
+	}
+	if err := json.Unmarshal(raw, &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Order != 1 || receipt.Host != "app.example.com" || receipt.Status != "READY" ||
+		receipt.Evaluation.Derived != 16 || receipt.Evaluation.Explicit != 1 {
+		t.Errorf("receipt = %+v", receipt)
+	}
+}
+
+func TestFailedEvaluationIsNotApplied(t *testing.T) {
+	r := newRig(t, allPhases)
+	r.prober.FailRemote = []string{"rac-app-web@1"}
+	ctx := context.Background()
+	rep, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{}))
+	if !errors.Is(err, deploy.ErrEvaluationFailed) {
+		t.Fatalf("got %v", err)
+	}
+	if rep == nil || rep.Complete || rep.Receipt.Status != "FAILED" || rep.Receipt.Evaluation == nil {
+		t.Fatalf("report = %+v", rep)
+	}
+	if f := rep.Receipt.Evaluation.Failures; len(f) != 1 || f[0].ID != "app.process.web.1.running" {
+		t.Errorf("failures = %+v", f)
+	}
 	if applied, _ := r.store.LastApplied(ctx, "webapp-production"); applied != nil {
-		t.Error("an incomplete deploy must not be recorded as applied")
+		t.Error("a failed evaluation must not be recorded as applied")
+	}
+	if life, _ := r.store.GetLifecycle(ctx, "webapp-production"); life != state.Failed {
+		t.Errorf("lifecycle = %s", life)
+	}
+	if ev, _ := r.store.LastEvaluation(ctx, "webapp-production"); ev == nil || ev.OK {
+		t.Errorf("evaluation = %+v", ev)
+	}
+}
+
+func TestFailedPhaseStillLeavesAReceipt(t *testing.T) {
+	r := newRig(t, map[string]testkit.Response{
+		"plan": {Code: 2}, "show": {Stdout: testkit.CreateAll}, "output": {Stdout: testkit.Outputs},
+		"tls.yml": {Code: 2, Stdout: "fatal: failed with " + testPassword},
+	})
+	ctx := context.Background()
+	rep, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{}))
+	if err == nil || rep == nil {
+		t.Fatalf("rep = %+v, err = %v", rep, err)
+	}
+	var statuses []string
+	for _, ph := range rep.Phases {
+		statuses = append(statuses, ph.Status)
+	}
+	if got := strings.Join(statuses, " "); got != "applied ready applied failed not run not run" {
+		t.Errorf("statuses = %s", got)
+	}
+	raw, err := os.ReadFile(filepath.Join(r.dir, "receipts", "1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), testPassword) || !strings.Contains(string(raw), `"status": "FAILED"`) {
+		t.Errorf("receipt = %s", raw)
+	}
+	if life, _ := r.store.GetLifecycle(ctx, "webapp-production"); life != state.Failed {
+		t.Errorf("lifecycle = %s", life)
+	}
+}
+
+func TestUnreachableHostFailsEvaluation(t *testing.T) {
+	r := newRig(t, allPhases)
+	r.ex.Prober = func(context.Context, string, string) (evaluate.Prober, func(), error) {
+		return nil, nil, sshhost.ErrHostKeyChanged
+	}
+	rep, err := r.ex.Run(context.Background(), approve(t, newPlan(t, nil), deploy.Approvals{}))
+	if !errors.Is(err, deploy.ErrEvaluationFailed) || rep == nil || rep.Evaluation == nil {
+		t.Fatalf("rep = %+v, err = %v", rep, err)
+	}
+	if f := rep.Evaluation.Failures(); len(f) != 1 || f[0].ID != "server.reachable" {
+		t.Errorf("failures = %+v", f)
+	}
+}
+
+func deployed(t *testing.T, r *rig) *state.Applied {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{})); err != nil {
+		t.Fatal(err)
+	}
+	a, err := r.store.LastApplied(ctx, "webapp-production")
+	if err != nil || a == nil {
+		t.Fatalf("applied = %+v, %v", a, err)
+	}
+	r.fake.Calls = nil
+	return a
+}
+
+func TestEvaluateMovesTheLifecycle(t *testing.T) {
+	r := newRig(t, allPhases)
+	a := deployed(t, r)
+	ctx := context.Background()
+	if res, life, err := r.ex.Evaluate(ctx, a); err != nil || !res.OK() || life != state.Healthy {
+		t.Fatalf("res = %+v, life = %s, err = %v", res, life, err)
+	}
+	r.prober.FailRemote = []string{"pg_isready"}
+	if res, life, err := r.ex.Evaluate(ctx, a); err != nil || res.OK() || life != state.Degraded {
+		t.Fatalf("res = %+v, life = %s, err = %v", res, life, err)
+	}
+	r.prober.FailRemote = nil
+	if _, life, _ := r.ex.Evaluate(ctx, a); life != state.Healthy {
+		t.Errorf("recovered life = %s", life)
+	}
+	if r.fake.Called() != "" {
+		t.Errorf("evaluate must not run a backend: %s", r.fake.Called())
+	}
+}
+
+func TestObserveReportsCleanDeployment(t *testing.T) {
+	r := newRig(t, allPhases)
+	a := deployed(t, r)
+	r.fake.Responses = map[string]testkit.Response{"plan": {Code: 0}}
+	rep, err := r.ex.Observe(context.Background(), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Drifted() || rep.Lifecycle != state.Healthy {
+		t.Errorf("report = %+v", rep)
+	}
+	if got := r.fake.Called(); got != "init plan host-stack.yml tls.yml application.yml" {
+		t.Errorf("calls = %q", got)
+	}
+}
+
+func TestObserveReportsDriftAndChangesNothing(t *testing.T) {
+	r := newRig(t, allPhases)
+	a := deployed(t, r)
+	r.prober.FailRemote = []string{"redis-cli"}
+	r.fake.Responses = map[string]testkit.Response{
+		"plan": {Code: 2},
+		"show": {Stdout: `{"resource_changes": [
+			{"address": "cloudflare_record.domain", "change": {"actions": ["update"]}},
+			{"address": "hcloud_server.server", "change": {"actions": ["no-op"]}}]}`},
+		"application.yml": {Stdout: "PLAY [Application] ****\nTASK [Gathering Facts] ****\nok: [h]\n" +
+			"TASK [app : Render the environment] ****\nchanged: [h]\nTASK [app : Reload systemd] ****\nok: [h]\n"},
+		"tls.yml": {Code: 2, Stdout: "fatal: [h]: FAILED! => password " + testPassword},
+	}
+	var ran [][]string
+	r.fake.OnRun = func(_ string, _ []string, args []string) { ran = append(ran, args) }
+
+	ctx := context.Background()
+	rep, err := r.ex.Observe(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]deploy.DriftKind{}
+	for _, item := range rep.Items {
+		got[item.Subject] = item.Kind
+		if strings.Contains(item.Detail, testPassword) {
+			t.Errorf("drift detail holds the password: %s", item.Detail)
+		}
+	}
+	for subject, kind := range map[string]deploy.DriftKind{
+		"cloudflare_record.domain":                  deploy.DriftInfrastructure,
+		"datastore.redis.answers":                   deploy.DriftHealth,
+		"Application: app : Render the environment": deploy.DriftConfiguration,
+		"TLS": deploy.DriftConfiguration,
+	} {
+		if got[subject] != kind {
+			t.Errorf("%s = %q, want %s (items %+v)", subject, got[subject], kind, rep.Items)
+		}
+	}
+	if _, ok := got["hcloud_server.server"]; ok {
+		t.Error("a no-op is not drift")
+	}
+	if rep.Lifecycle != state.Degraded {
+		t.Errorf("lifecycle = %s", rep.Lifecycle)
+	}
+	for _, args := range ran {
+		if args[0] == "apply" {
+			t.Error("observing must never apply")
+		}
+		if strings.HasSuffix(args[0], ".yml") {
+			if !slices.Contains(args, "--check") {
+				t.Errorf("playbook ran without --check: %v", args)
+			}
+			if slices.Contains(args, "--diff") {
+				t.Errorf("--diff would print secrets: %v", args)
+			}
+		}
+	}
+	stored, err := r.store.LastDrift(ctx, "webapp-production")
+	if err != nil || stored == nil || stored.OK {
+		t.Fatalf("stored = %+v, %v", stored, err)
+	}
+	if strings.Contains(stored.Data, testPassword) {
+		t.Error("the stored report holds the password")
+	}
+	after, err := r.store.LastApplied(ctx, "webapp-production")
+	if err != nil || after == nil || !after.AppliedAt.Equal(a.AppliedAt) {
+		t.Errorf("observing must not change the applied state: %+v, %v", after, err)
+	}
+}
+
+func TestObserveSkipsPlaybooksWhenUnreachable(t *testing.T) {
+	r := newRig(t, allPhases)
+	a := deployed(t, r)
+	r.fake.Responses = map[string]testkit.Response{"plan": {Code: 0}}
+	r.ex.Prober = func(context.Context, string, string) (evaluate.Prober, func(), error) {
+		return nil, nil, errors.New("connection refused")
+	}
+	rep, err := r.ex.Observe(context.Background(), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Items) != 1 || rep.Items[0].Subject != "server.reachable" {
+		t.Errorf("items = %+v", rep.Items)
+	}
+	if strings.Contains(r.fake.Called(), ".yml") {
+		t.Errorf("calls = %s", r.fake.Called())
 	}
 }
 
@@ -188,7 +436,7 @@ func TestSecretsStayOutOfEverythingStored(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	if _, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{})); !errors.Is(err, deploy.ErrIncomplete) {
+	if _, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{})); err != nil {
 		t.Fatal(err)
 	}
 	if !sawURL || !sawToken {
@@ -254,11 +502,10 @@ func TestFailureIsRedacted(t *testing.T) {
 func TestHostKeyIsPinnedAndVerified(t *testing.T) {
 	r := newRig(t, allPhases)
 	ctx := context.Background()
-	if _, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{})); !errors.Is(err, deploy.ErrIncomplete) {
-		t.Fatal(err)
-	}
-	if _, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{})); !errors.Is(err, deploy.ErrIncomplete) {
-		t.Fatal(err)
+	for range 2 {
+		if _, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{})); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if len(r.pinned) != 2 || r.pinned[0] != "" || r.pinned[1] != testHostKey {
 		t.Errorf("pinned = %q; first contact should pin, the next should verify", r.pinned)

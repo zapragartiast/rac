@@ -34,8 +34,8 @@ type Base struct {
 // Plan is a classified, ordered set of changes. A plan holds no timestamps,
 // so the same Recipe, lock and base always produce the same plan bytes.
 //
-// rcp deploy (not yet implemented) will run a saved plan only while the
-// Recipe, lock and base digests still match what is on disk.
+// rcp deploy runs a saved plan only while the Recipe, lock and base digests
+// still match what is on disk.
 type Plan struct {
 	Format     int          `json:"format"`
 	Recipe     RecipeRef    `json:"recipe"`

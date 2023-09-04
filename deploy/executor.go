@@ -16,15 +16,17 @@ import (
 	"radiant/rac/adapter"
 	"radiant/rac/backend/ansible"
 	"radiant/rac/backend/tofu"
+	"radiant/rac/evaluate"
 	"radiant/rac/model"
 	"radiant/rac/plan"
+	"radiant/rac/receipt"
 	"radiant/rac/secrets"
 	"radiant/rac/state"
 )
 
-// ErrIncomplete means the run stopped at a phase this build cannot execute
-// yet. Everything before it was applied and recorded.
-var ErrIncomplete = errors.New("deployment incomplete")
+// ErrEvaluationFailed means every phase ran but the deployment did not pass
+// its checks. It is a finding to report, not a broken run.
+var ErrEvaluationFailed = errors.New("evaluation failed")
 
 // Executor runs approved plans.
 type Executor struct {
@@ -45,6 +47,14 @@ type Executor struct {
 	// DeployKey is the public deploy key; KeyPath is its private key file.
 	DeployKey string
 	KeyPath   string
+	// Prober connects to a deployed host for checks. The returned function
+	// closes the connection.
+	Prober func(ctx context.Context, host, hostKey string) (evaluate.Prober, func(), error)
+	// Evaluation sets the retries of the checks. A deploy retries, because DNS
+	// and processes need a moment; an observation reports what it sees.
+	Evaluation evaluate.Options
+	// Actor names who ran this, for the audit trail.
+	Actor string
 	// Owner identifies this run in the deployment lease.
 	Owner    string
 	LeaseTTL time.Duration
@@ -57,7 +67,7 @@ type Executor struct {
 // PhaseResult is what happened to one phase.
 type PhaseResult struct {
 	Phase  plan.Phase
-	Status string // applied, unchanged, not run
+	Status string // applied, unchanged, ready, ok, failed, not run
 	Detail string
 }
 
@@ -65,11 +75,15 @@ type PhaseResult struct {
 type Report struct {
 	Phases   []PhaseResult
 	Complete bool
+	// Evaluation is nil when the run did not get that far.
+	Evaluation *evaluate.Result
+	Receipt    receipt.Receipt
 }
 
 // Run executes the plan phase by phase. Each phase is a checkpoint: a failed
 // run records where it stopped and the next run converges from there, since
-// every backend operation is idempotent.
+// every backend operation is idempotent. Only a run whose evaluation passed is
+// recorded as applied, and every run that started leaves a receipt.
 func (e *Executor) Run(ctx context.Context, ap *ApprovedPlan) (*Report, error) {
 	p := ap.plan
 	name := p.Recipe.Name
@@ -78,11 +92,45 @@ func (e *Executor) Run(ctx context.Context, ap *ApprovedPlan) (*Report, error) {
 	}
 	defer func() { _ = e.Store.Release(context.WithoutCancel(ctx), name, e.Owner) }()
 
-	if err := e.preflight(ap); err != nil {
+	if err := e.preflight(name, p.Desired); err != nil {
+		return nil, err
+	}
+
+	encoded, err := p.Encode()
+	if err != nil {
+		return nil, err
+	}
+	planDigest, started := digest(encoded), e.Now()
+	order, err := e.Store.NewOrder(ctx, state.Order{
+		Deployment: name, Actor: e.Actor, RecipeVersion: p.Recipe.Version,
+		LockDigest: p.LockDigest, PlanDigest: planDigest, StartedAt: started,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := e.Store.SetLifecycle(ctx, name, state.Deploying, started); err != nil {
 		return nil, err
 	}
 
 	report := &Report{}
+	runErr := e.runPhases(ctx, ap, report)
+
+	finish := context.WithoutCancel(ctx)
+	status := state.Failed
+	if runErr == nil {
+		runErr = e.Store.RecordApplied(finish, state.Applied{
+			Recipe: name, Version: p.Recipe.Version, LockDigest: p.LockDigest, Model: p.Desired, AppliedAt: e.Now(),
+		})
+	}
+	if runErr == nil {
+		status, report.Complete = state.Ready, true
+	}
+	report.Receipt = e.receiptFor(finish, p, order, planDigest, started, report, status, runErr)
+	return report, errors.Join(runErr, e.closeOrder(finish, name, status, report.Receipt))
+}
+
+func (e *Executor) runPhases(ctx context.Context, ap *ApprovedPlan, report *Report) error {
+	p := ap.plan
 	for i, ph := range p.Phases {
 		var (
 			res PhaseResult
@@ -96,20 +144,21 @@ func (e *Executor) Run(ctx context.Context, ap *ApprovedPlan) (*Report, error) {
 		case plan.StageHostStack, plan.StageTLS, plan.StageApplication:
 			res, err = e.configureHost(ctx, ap, ph)
 		case plan.StageEvaluate:
-			for _, rest := range p.Phases[i:] {
-				report.Phases = append(report.Phases, PhaseResult{Phase: rest, Status: "not run"})
-			}
-			return report, fmt.Errorf("%w: phase %d (%s) is not implemented in this build of rcp", ErrIncomplete, ph.Number, ph.Name)
+			res, err = e.evaluatePhase(ctx, p, ph, report)
 		}
+		if err != nil && res.Status == "" {
+			res.Status = "failed"
+		}
+		res.Phase = ph
 		report.Phases = append(report.Phases, res)
 		if err != nil {
-			return report, fmt.Errorf("phase %d (%s): %w", ph.Number, ph.Name, err)
+			for _, rest := range p.Phases[i+1:] {
+				report.Phases = append(report.Phases, PhaseResult{Phase: rest, Status: "not run"})
+			}
+			return fmt.Errorf("phase %d (%s): %w", ph.Number, ph.Name, err)
 		}
 	}
-	report.Complete = true
-	return report, e.Store.RecordApplied(ctx, state.Applied{
-		Recipe: name, Version: p.Recipe.Version, LockDigest: p.LockDigest, Model: p.Desired, AppliedAt: e.Now(),
-	})
+	return nil
 }
 
 func (e *Executor) logf(format string, args ...any) {

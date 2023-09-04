@@ -34,7 +34,8 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	}
 	root.SetOut(stdout)
 	root.SetErr(stderr)
-	root.AddCommand(newValidateCmd(), newDoctorCmd(), newLockCmd(), newPlanCmd(), newDeployCmd())
+	root.AddCommand(newValidateCmd(), newDoctorCmd(), newLockCmd(), newPlanCmd(), newDeployCmd(),
+		newStatusCmd(), newEvaluateCmd(), newReconcileCmd())
 	return root
 }
 
