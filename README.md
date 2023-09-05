@@ -29,7 +29,7 @@ MVP towards v0.3. Implemented:
   saved plan through Infrastructure, Wait for host, Host stack, TLS, Application
   and Evaluate. Only a passing evaluation records the deployment as applied and
   marks it READY; a failure marks it FAILED. Every run that started leaves a
-  receipt in `.rac/receipts/` and in the state store. It refuses a stale plan and ungated
+  receipt in `.rac/receipts/` and in the state store. It refuses a stale or edited plan and ungated
   changes, checks credentials and secrets before creating anything, holds a
   per-deployment lease, stops if OpenTofu would delete anything the RaC plan
   did not approve, and pins the host key on first contact.

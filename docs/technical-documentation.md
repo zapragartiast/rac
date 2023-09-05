@@ -126,7 +126,7 @@ Without computation, the checks below cannot be bypassed by wrapping a value, an
 
 ### Where values are used
 
-Each place that uses a value is protected on its own, because `plan.json` and `state.db` can be edited after validation.
+Each place that uses a value is protected on its own, because `state.db` can be edited after validation and no single check should have to hold alone.
 
 | Where | Risk | Protection |
 | --- | --- | --- |
@@ -144,8 +144,12 @@ A deployment moves through five commands. Only the last one changes infrastructu
 1. `rcp validate` parses the Recipe and checks it against the schema and the rules in Values a Recipe may hold. It makes no network calls.
 2. `rcp lock` resolves each capability to an adapter and a backend, then pins them in `recipe.lock`.
 3. `rcp plan -o plan.json` diffs the Recipe against the last applied state, classifies each change and orders the work into phases. It changes no infrastructure.
-4. `rcp deploy plan.json` runs the phases in order. It refuses a stale plan and any change that is not allowed to run.
+4. `rcp deploy plan.json` runs the phases in order. It refuses a stale plan, a plan that differs from what its sources produce, and any change that is not allowed to run.
 5. `rcp evaluate` and `rcp reconcile` check the running environment later, without changing it.
+
+`rcp deploy` takes nothing in `plan.json` on trust. It compares the recorded digests first, which gives the clearer message when a source changed. It then makes the plan again with the code `rcp plan` uses and compares the two, part by part, after decoding, so reformatting the file does no harm. Any difference is refused before anything starts. The message names the parts that differ and never their values. What runs from there on is the plan made from the sources.
+
+This works because a plan holds no timestamps and records the backend version the lock pins rather than the one installed, so plan and deploy can run on different machines. It is a comparison, not a signature. A Recipe, lock and plan changed together pass, and reviewing the Recipe in Git is what guards that. A plan saved by another version of `rcp` is refused if that version would plan differently.
 
 The phases run in this order. A phase is skipped when the Recipe has nothing for it.
 
@@ -322,11 +326,13 @@ The module targets Go 1.26.0, as set in `go.mod`. The Makefile holds every routi
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and on every pull request. It checks that `go mod tidy -diff` is clean, then runs lint, nil analysis, the race-enabled tests, and `rcp validate` on every file in `examples/`.
 
-At the time of writing, the test suite has 181 test functions across the packages, one of them a fuzz target. A local `go test ./...` run passed every package with a test file. The Ansible tests take about 30 seconds because they run `ansible-playbook`. The tests in `backend/ansible/real_test.go` and the real-playbook tests in `backend/ansible/unsafe_test.go` skip when `ansible-playbook` is not installed.
+At the time of writing, the test suite has 193 test functions across the packages, one of them a fuzz target. A local `go test ./...` run passed every package with a test file. The Ansible tests take about 30 seconds because they run `ansible-playbook`. The tests in `backend/ansible/real_test.go` and the real-playbook tests in `backend/ansible/unsafe_test.go` skip when `ansible-playbook` is not installed.
 
 Hostile input has its own tests. `recipe/hostile_test.go` holds the values a review found accepted, the legitimate values the rules must keep accepting, and 1 MiB files shaped to exhaust the stack or the CPU. A stack overflow there kills the test binary instead of failing one test. `TestRecipeValuesAreNeverTemplated` in `backend/ansible/unsafe_test.go` runs the real playbook and secrets file through Ansible and checks that a `lookup('pipe', ...)` value never runs. `TestTheAttackWorksWithoutTheTag` shows that the same value runs when it has no tag.
 
 `backend/detect_test.go` runs `SystemDetector` against real shell scripts: wrappers that outlive their timeout, runaway output, and failures that must explain themselves. `TestRealAnsibleIgnoresConfigInTheWorkingDirectory` does the same with the real Ansible and skips when it is not installed. `TestDoctorAgreesWithLock` in `internal/cli/doctor_test.go` runs `doctor` and `rcp lock` on the same edited locks and requires the same exit code. `internal/cli/exitcode_test.go` runs every command that reads a Recipe or a lock against an unreadable one, and checks that wrong content stays `1`. `FuzzParse` in `lock/lock_test.go` checks that no input panics or stalls the lock parser, and that whatever it accepts survives being written and read again. Run it longer with `go test ./lock -run '^$' -fuzz=FuzzParse -fuzztime=60s`.
+
+`internal/cli/plan_integrity_test.go` edits each part of a saved plan and checks that `deploy` refuses it before any backend is called. It also checks what the refusal stands on: making a plan is repeatable, a reformatted file still runs, and plan and deploy can run on machines with different tool versions inside the locked range.
 
 A test that measures time has to allow for the machine. With the race detector, the same test took about six times longer on a CI runner than on a laptop. So a time limit is only there to catch a blow-up, far above the normal time and far below what the failure would take. Prefer checking the result where one proves the point, as `TestDiagnosticsAreCapped` does by counting what was printed.
 
@@ -344,7 +350,6 @@ These points are open in the code as of 2026-11-07:
 - **Server providers are unproven.** Nine providers have adapters: Hetzner, and the eight added in `f7bac64`. None of the eight has created a real server. See Server providers.
 - **Provider rules run at deploy time.** The size mapping, the `image` rule, the Google Cloud zone format and the Contabo image requirement are checked when the Infrastructure phase renders the workspace. `validate`, `lock` and `plan` accept Recipes that `deploy` then refuses. Verified by running `plan`: it succeeds for `size = "8cpu-16gb"` on `aws` and for a Google Cloud region in place of a zone. Rendering happens at the start of the Infrastructure phase, before OpenTofu runs, so a refused Recipe creates nothing.
 - **Port clashes pass `validate`.** `port = 80` with a proxy, or `port = 5432` with PostgreSQL, is accepted, although both would want the same port on the host. This has not been run on a real host.
-- **An edited plan is not compared with the Recipe.** `deploy.CheckFresh` compares the digests of the Recipe, the lock and the applied state. It does not compare the plan's desired model with the Recipe, so an edited `plan.json` is not detected as stale. The protections under Where values are used still apply to it.
 - **The hardened roles are unproven on a real host.** The `argv` calls, the image quoting and the quoted SQL identifiers have passed syntax checks only. They have not run on Ubuntu or against a real PostgreSQL.
 - **`!unsafe` is tested on one Ansible version.** The tests ran on ansible-core 2.21.5, while the minimum is Ansible 2.16.
 - **Doctor checks backends only.** A passing `rcp doctor` does not mean the lock fits. `Locked adapter changed` and `Recipe differs from the lock` come only from `rcp lock` and `rcp plan`.

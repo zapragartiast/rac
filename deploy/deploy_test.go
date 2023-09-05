@@ -653,3 +653,25 @@ func TestCheckFresh(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestCheckMatches(t *testing.T) {
+	made := func() *plan.Plan {
+		return plan.New(plan.Input{
+			Recipe: plan.RecipeRef{Name: "a", Version: "1.0.0", Digest: "sha256:r"}, LockDigest: "sha256:l",
+			Desired: model.Model{Recipe: "a", Resources: []model.Resource{{ID: "server", Kind: model.KindServer, Attrs: map[string]string{"size": "2cpu-4gb"}}}},
+		})
+	}
+	if err := deploy.CheckMatches(made(), made()); err != nil {
+		t.Errorf("identical plans: %v", err)
+	}
+	edited := made()
+	edited.Changes[0].Class = plan.Forbidden
+	edited.Desired.Resources[0].Attrs["size"] = "planted-value"
+	err := deploy.CheckMatches(edited, made())
+	if err == nil || !errors.Is(err, deploy.ErrPlanMismatch) {
+		t.Fatalf("got %v", err)
+	}
+	if msg := err.Error(); !strings.Contains(msg, "changes, desired") || strings.Contains(msg, "planted-value") {
+		t.Errorf("message = %q", msg)
+	}
+}

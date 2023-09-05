@@ -110,3 +110,26 @@ func CheckFresh(p *plan.Plan, cur Current) error {
 	}
 	return nil
 }
+
+// ErrPlanMismatch means a saved plan is not the plan its Recipe, lock and applied
+// state produce.
+var ErrPlanMismatch = errors.New("plan does not match its sources")
+
+// CheckMatches refuses a saved plan that differs from rebuilt, the plan made again
+// from what is on disk. CheckFresh only compares digests the plan itself records,
+// so it says nothing about the rest of the file: without this, editing a change's
+// class skips its approval, editing its action lets the backend delete what was
+// never approved, and editing the desired model runs what nobody reviewed, all
+// while the Recipe still looks clean.
+func CheckMatches(saved, rebuilt *plan.Plan) error {
+	differ, err := saved.Differences(rebuilt)
+	if err != nil {
+		return err
+	}
+	if len(differ) > 0 {
+		return fmt.Errorf("%w: %s differs from what the Recipe, lock and applied state produce. "+
+			"The file was edited, or another version of rcp made it; run rcp plan again",
+			ErrPlanMismatch, strings.Join(differ, ", "))
+	}
+	return nil
+}

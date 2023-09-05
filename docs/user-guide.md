@@ -205,6 +205,8 @@ Read the output like this:
 
 `plan.json` is what `deploy` runs. If the Recipe, the lock or the applied state changes after you save the plan, `deploy` refuses it as a stale plan. Run `plan` again, then deploy the new file. `-out` also works, as in OpenTofu.
 
+Do not edit `plan.json` by hand. `deploy` makes the plan again from the Recipe, the lock and the applied state, and refuses a file that differs from the result. To change what runs, change the Recipe and run `plan` again. Reformatting the file does no harm.
+
 ## Deploy a saved plan
 
 Deploy the plan file you saved, with the Recipe it came from:
@@ -302,6 +304,7 @@ Every command exits with one of three codes, so scripts can tell the cases apart
 | `Invalid cron expression` | A field is out of range or uses a form RaC cannot convert, such as `MON` | Use numbers, `*`, lists, ranges and `*/step` |
 | `Locked adapter changed` from `lock` or `plan` | This `rcp` ships a different version of an adapter than the lock pins, usually after an upgrade | Run `rcp lock update`, then commit the lock |
 | `stale plan` from `deploy` | The Recipe, the lock or the applied state changed after `plan` | Run `plan` again and deploy the new file |
+| `plan does not match its sources` from `deploy` | `plan.json` was edited, or another version of `rcp` made it | Run `plan` again and deploy the new file |
 | `needs approval (--approve-replace)` | The plan has a change of class `replace` | Add `--approve-replace` to `deploy` |
 | `nothing has been applied` from `evaluate` or `reconcile` | No successful deploy exists yet | Deploy first, then check |
 | `host key changed` | The server presents a different SSH key from the pinned one | Check that the server is the one you expect before going on |

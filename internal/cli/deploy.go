@@ -71,8 +71,9 @@ func newDeployCmd() *cobra.Command {
 		Use:   "deploy plan.json",
 		Short: "Execute a saved plan, phase by phase",
 		Long: `Deploy runs a plan saved with "rcp plan -out". It refuses a plan made from
-a Recipe, lock or deployment that has changed since, and a plan with changes
-that have not passed their gate. Provider credentials come from the
+a Recipe, lock or deployment that has changed since, a plan that differs from
+what those produce, as an edited file does, and a plan with changes that have
+not passed their gate. Provider credentials come from the
 environment (HCLOUD_TOKEN, CLOUDFLARE_API_TOKEN) and are never stored.
 
 Secrets come from RAC_SECRET_* variables, named after their path:
@@ -113,7 +114,7 @@ func runDeploy(cmd *cobra.Command, planPath, recipePath string, f lockFlags, app
 		return fmt.Errorf("opening state: %w", err)
 	}
 	defer func() { _ = st.Close() }()
-	applied, err := st.LastApplied(ctx, p.Recipe.Name)
+	applied, err := st.LastApplied(ctx, l.recipe.Recipe.Name)
 	if err != nil {
 		return err
 	}
@@ -128,7 +129,16 @@ func runDeploy(cmd *cobra.Command, planPath, recipePath string, f lockFlags, app
 	}); err != nil {
 		return err
 	}
-	approved, err := deploy.Approve(p, approvals)
+	rebuilt, err := planFrom(l, applied)
+	if err != nil {
+		return err
+	}
+	if err := deploy.CheckMatches(p, rebuilt); err != nil {
+		return err
+	}
+	// From here on nothing depends on the file. What runs is the plan made from
+	// the sources, which has just been shown to be the one that was reviewed.
+	approved, err := deploy.Approve(rebuilt, approvals)
 	if err != nil {
 		return err
 	}

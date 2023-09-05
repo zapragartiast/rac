@@ -3,6 +3,7 @@ package plan_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -245,5 +246,85 @@ func TestDecodeRejectsOtherFormats(t *testing.T) {
 	}
 	if _, err := plan.Decode([]byte(`{"format": 1, "surprise": true}`)); err == nil {
 		t.Error("expected an error for an unknown field")
+	}
+}
+
+func TestDifferencesNamesWhatDiffers(t *testing.T) {
+	base := func() *plan.Plan {
+		return plan.New(plan.Input{
+			Recipe: plan.RecipeRef{Name: "a", Version: "1.0.0", Digest: "sha256:r"}, LockDigest: "sha256:l",
+			Desired: model.Model{Recipe: "a", Resources: []model.Resource{{ID: "server", Kind: model.KindServer, Attrs: map[string]string{"size": "2cpu-4gb"}}}},
+		})
+	}
+	if differ, err := base().Differences(base()); err != nil || len(differ) != 0 {
+		t.Errorf("identical plans: %v, %v", differ, err)
+	}
+
+	edited := base()
+	edited.LockDigest = "sha256:secret-looking-value"
+	edited.Desired.Resources[0].Attrs["size"] = "planted"
+	differ, err := edited.Differences(base())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(differ, ","); got != "desired,lock_digest" {
+		t.Errorf("got %q, want the names in a stable order", got)
+	}
+
+	// Base is left out of the file when nil, which still has to count as a difference.
+	withBase := base()
+	withBase.Base = &plan.Base{Version: "1.0.0", Digest: "sha256:b"}
+	for _, pair := range [][2]*plan.Plan{{withBase, base()}, {base(), withBase}} {
+		if differ, err := pair[0].Differences(pair[1]); err != nil || strings.Join(differ, ",") != "base" {
+			t.Errorf("got %v, %v", differ, err)
+		}
+	}
+}
+
+// rcp deploy compares a plan read back from a file with one fresh from memory, so
+// saving and loading must not change how a plan encodes, whatever its values hold.
+func TestAPlanEncodesTheSameAfterASaveAndLoad(t *testing.T) {
+	values := []string{
+		"", " ", "<script>&amp;</script>", `"quoted" \back`, "line\nbreak\ttab\r", "  ",
+		"�", "日本語 🚀", "é", "\x7f\x01", "${not.an.expression}", "null", "0", "1e6",
+	}
+	attrs := map[string]string{}
+	for i, v := range values {
+		attrs[fmt.Sprintf("attr%02d", i)] = v
+	}
+	prev := model.Model{Recipe: "a", Resources: []model.Resource{
+		{ID: "server", Kind: model.KindServer, Attrs: map[string]string{"size": "old"}},
+		{ID: "gone", Kind: model.KindProcess},
+	}}
+	for name, in := range map[string]plan.Input{
+		"values": {
+			Recipe:  plan.RecipeRef{Name: "a", Version: "1.0.0", Digest: "sha256:r"},
+			Prev:    &prev,
+			Base:    &plan.Base{Version: "0.9.0", Digest: "sha256:b"},
+			Desired: model.Model{Recipe: "a", Resources: []model.Resource{{ID: "server", Kind: model.KindServer, Attrs: attrs}}},
+		},
+		"empty":       {},
+		"no attrs":    {Desired: model.Model{Resources: []model.Resource{{ID: "x"}}}},
+		"empty attrs": {Desired: model.Model{Resources: []model.Resource{{ID: "x", Attrs: map[string]string{}}}}},
+		"no backends": {Backends: []plan.BackendRef{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := plan.New(in)
+			saved, err := p.Encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := plan.Decode(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			differ, err := loaded.Differences(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(differ) != 0 {
+				t.Errorf("a save and load changed %v", differ)
+			}
+		})
 	}
 }

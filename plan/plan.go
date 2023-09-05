@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 
 	"radiant/rac/model"
 )
@@ -34,8 +36,8 @@ type Base struct {
 // Plan is a classified, ordered set of changes. A plan holds no timestamps,
 // so the same Recipe, lock and base always produce the same plan bytes.
 //
-// rcp deploy runs a saved plan only while the Recipe, lock and base digests
-// still match what is on disk.
+// rcp deploy makes the plan again from what is on disk and runs a saved plan only
+// when the two are the same, so what was reviewed is what runs.
 type Plan struct {
 	Format     int          `json:"format"`
 	Recipe     RecipeRef    `json:"recipe"`
@@ -129,6 +131,47 @@ func Decode(b []byte) (*Plan, error) {
 		return nil, fmt.Errorf("plan format %d is not supported by this rcp (expects %d)", p.Format, FormatVersion)
 	}
 	return &p, nil
+}
+
+// Differences names the top-level parts of the plan that differ from other, in a
+// stable order. It works on the encoded form, so a field added to Plan is covered
+// without changing this. It returns names only: the values may be someone's edit,
+// and they should not reach a terminal or a log.
+func (p *Plan) Differences(other *Plan) ([]string, error) {
+	mine, err := p.sections()
+	if err != nil {
+		return nil, err
+	}
+	theirs, err := other.sections()
+	if err != nil {
+		return nil, err
+	}
+	names := slices.Collect(maps.Keys(mine))
+	for name := range theirs {
+		if _, ok := mine[name]; !ok {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	var out []string
+	for _, name := range names {
+		if !bytes.Equal(mine[name], theirs[name]) {
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+func (p *Plan) sections() (map[string]json.RawMessage, error) {
+	raw, err := p.Encode()
+	if err != nil {
+		return nil, err
+	}
+	var s map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 // WriteFile saves the plan. It is readable by the owner only: it names

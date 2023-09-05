@@ -70,7 +70,17 @@ func buildPlan(cmd *cobra.Command, path string, l *locked) (*plan.Plan, *state.A
 			return nil, nil, fmt.Errorf("reading state: %w", err)
 		}
 	}
+	p, err := planFrom(l, applied)
+	if err != nil {
+		return nil, nil, err
+	}
+	return p, applied, nil
+}
 
+// planFrom makes the plan of a resolved Recipe against what was last applied.
+// rcp plan saves its result, and rcp deploy makes it again to compare, so both
+// have to come from here.
+func planFrom(l *locked, applied *state.Applied) (*plan.Plan, error) {
 	in := plan.Input{
 		Desired:    model.Build(l.recipe.Recipe, l.recipe.Source, l.result),
 		Recipe:     plan.RecipeRef{Name: l.recipe.Recipe.Name, Version: l.recipe.Recipe.Version, Digest: resolve.Digest(l.recipe.Source)},
@@ -82,12 +92,12 @@ func buildPlan(cmd *cobra.Command, path string, l *locked) (*plan.Plan, *state.A
 	if applied != nil {
 		d, err := applied.Digest()
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		in.Prev = &applied.Model
 		in.Base = &plan.Base{Version: applied.Version, Digest: d}
 	}
-	return plan.New(in), applied, nil
+	return plan.New(in), nil
 }
 
 var actionSymbol = map[plan.Action]string{
