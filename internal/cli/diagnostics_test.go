@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func recipeFile(t *testing.T, content string) string {
@@ -19,10 +18,12 @@ func recipeFile(t *testing.T, content string) string {
 }
 
 func TestDiagnosticsAreCapped(t *testing.T) {
-	// 10,000 errors took more than 45 seconds to print before the cap.
+	// 10,000 errors took more than 45 seconds to print before the cap. Counting
+	// what was printed proves the cap holds. A time limit here would measure the
+	// machine instead: with the race detector this takes 4 seconds on a laptop and
+	// 23 on a CI runner.
 	path := recipeFile(t, "recipe \"a\" {\n version = \"1.0.0\"\n application \"x\" {\n"+
 		strings.Repeat("process \"web\" { command = \"\" }\n", 10000)+"}\n}\n")
-	start := time.Now()
 	var stdout, stderr bytes.Buffer
 	if code := Execute([]string{"validate", "--no-color", path}, &stdout, &stderr); code != exitInvalid {
 		t.Errorf("exit code = %d\n%s", code, stderr.String())
@@ -32,9 +33,6 @@ func TestDiagnosticsAreCapped(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), " more.\n") {
 		t.Errorf("does not say more were left out:\n%.300s", stderr.String())
-	}
-	if took := time.Since(start); took > 20*time.Second {
-		t.Errorf("took %s", took)
 	}
 }
 

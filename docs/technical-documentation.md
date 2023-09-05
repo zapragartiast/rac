@@ -2,8 +2,6 @@
 
 RaC (Recipe as Code) turns an application's operational contract, the Recipe (`.rcp`), into a running, verified environment. It drives tools teams already use: OpenTofu or Terraform for infrastructure, and Ansible for host configuration. RaC is the engine underneath Radiant Stack.
 
-As of 2026-11-07.
-
 ## Overview
 
 | Term | Meaning |
@@ -329,6 +327,8 @@ At the time of writing, the test suite has 181 test functions across the package
 Hostile input has its own tests. `recipe/hostile_test.go` holds the values a review found accepted, the legitimate values the rules must keep accepting, and 1 MiB files shaped to exhaust the stack or the CPU. A stack overflow there kills the test binary instead of failing one test. `TestRecipeValuesAreNeverTemplated` in `backend/ansible/unsafe_test.go` runs the real playbook and secrets file through Ansible and checks that a `lookup('pipe', ...)` value never runs. `TestTheAttackWorksWithoutTheTag` shows that the same value runs when it has no tag.
 
 `backend/detect_test.go` runs `SystemDetector` against real shell scripts: wrappers that outlive their timeout, runaway output, and failures that must explain themselves. `TestRealAnsibleIgnoresConfigInTheWorkingDirectory` does the same with the real Ansible and skips when it is not installed. `TestDoctorAgreesWithLock` in `internal/cli/doctor_test.go` runs `doctor` and `rcp lock` on the same edited locks and requires the same exit code. `internal/cli/exitcode_test.go` runs every command that reads a Recipe or a lock against an unreadable one, and checks that wrong content stays `1`. `FuzzParse` in `lock/lock_test.go` checks that no input panics or stalls the lock parser, and that whatever it accepts survives being written and read again. Run it longer with `go test ./lock -run '^$' -fuzz=FuzzParse -fuzztime=60s`.
+
+A test that measures time has to allow for the machine. With the race detector, the same test took about six times longer on a CI runner than on a laptop. So a time limit is only there to catch a blow-up, far above the normal time and far below what the failure would take. Prefer checking the result where one proves the point, as `TestDiagnosticsAreCapped` does by counting what was printed.
 
 The server adapter tests in `backend/tofu/servers_test.go` render every provider from a Recipe and check its refusals. `TestProvidersValidate` in the same file needs `RAC_TOFU_VALIDATE=1`, as described under Server providers.
 

@@ -2,8 +2,6 @@
 
 RaC reads one Recipe file that describes your application. It then builds the server, DNS, certificate and app for you. You run a few `rcp` commands, and you review each step before anything changes.
 
-As of 2026-11-07.
-
 ## Before you start
 
 You need:

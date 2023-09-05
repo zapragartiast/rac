@@ -79,16 +79,18 @@ func TestDetectExplainsARelativePathEntry(t *testing.T) {
 // the read from that pipe never ends. The timeout has to be long enough for the
 // script to get as far as starting its child, or this proves nothing: a fresh
 // script can take over 100ms to start, and the marker shows that it got there.
+// The child sleeps far past the limit, so a slow runner cannot be mistaken for a
+// timeout that did not hold.
 func TestDetectTimeoutHoldsAgainstAProcessLeftHoldingTheOutput(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "started")
 	t.Setenv("MARKER", marker)
-	onPath(t, "tofu", `/bin/echo started > "$MARKER"`+"\n/bin/sleep 6\n/bin/echo done")
+	onPath(t, "tofu", `/bin/echo started > "$MARKER"`+"\n/bin/sleep 30\n/bin/echo done")
 	start := time.Now()
 	a := SystemDetector{Timeout: time.Second, WaitDelay: 100 * time.Millisecond}.Detect(context.Background(), tofuSpec(t))
 	if _, err := os.Stat(marker); err != nil {
 		t.Skipf("the script had not started within the timeout: %v", err)
 	}
-	if took := time.Since(start); took > 4*time.Second {
+	if took := time.Since(start); took > 15*time.Second {
 		t.Errorf("took %s, so the timeout did not hold", took)
 	}
 	if a.Found || !strings.Contains(a.Reason, "did not report its version within 1s") {
@@ -107,10 +109,10 @@ func TestDetectTimeoutReportsAHungCommand(t *testing.T) {
 // The command answered and exited; only something it left behind still holds the
 // pipe. That answer is complete and worth keeping.
 func TestDetectKeepsTheAnswerWhenABackgroundProcessHoldsTheOutput(t *testing.T) {
-	onPath(t, "tofu", "/bin/sleep 5 &\n"+tofuAnswer+"\nexit 0")
+	onPath(t, "tofu", "/bin/sleep 30 &\n"+tofuAnswer+"\nexit 0")
 	start := time.Now()
 	a := SystemDetector{WaitDelay: 100 * time.Millisecond}.Detect(context.Background(), tofuSpec(t))
-	if took := time.Since(start); took > 3*time.Second {
+	if took := time.Since(start); took > 15*time.Second {
 		t.Errorf("took %s", took)
 	}
 	if !a.Found || a.Version != "1.10.6" {
@@ -122,7 +124,7 @@ func TestDetectStopsRunawayOutput(t *testing.T) {
 	onPath(t, "tofu", "while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; done")
 	start := time.Now()
 	a := SystemDetector{Timeout: time.Minute}.Detect(context.Background(), tofuSpec(t))
-	if took := time.Since(start); took > 10*time.Second {
+	if took := time.Since(start); took > 30*time.Second {
 		t.Errorf("did not stop until the timeout: took %s", took)
 	}
 	if a.Found || !strings.Contains(a.Reason, "printed more than") {

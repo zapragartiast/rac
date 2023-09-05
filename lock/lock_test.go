@@ -60,7 +60,7 @@ func TestParseRefusesExpressions(t *testing.T) {
 			src := lockHeader + backendBlock("opentofu", expr, `"1"`)
 			start := time.Now()
 			_, _, diags := lock.Parse("recipe.lock", []byte(src))
-			if took := time.Since(start); took > 2*time.Second {
+			if took := time.Since(start); took > 30*time.Second {
 				t.Errorf("took %s", took)
 			}
 			if !diags.HasErrors() || !strings.Contains(diags.Error(), "Expression not allowed in lock") {
@@ -156,7 +156,7 @@ func FuzzParse(f *testing.F) {
 	f.Fuzz(func(t *testing.T, src string) {
 		start := time.Now()
 		l, _, diags := lock.Parse("recipe.lock", []byte(src))
-		if took := time.Since(start); took > 5*time.Second {
+		if took := time.Since(start); took > 30*time.Second {
 			t.Errorf("took %s", took)
 		}
 		if !diags.HasErrors() && l == nil {

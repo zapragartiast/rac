@@ -56,7 +56,7 @@ func TestReadDoesNotHangOnAFIFO(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
 			t.Errorf("got %v", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("Read blocked on a FIFO")
 	}
 }

@@ -251,7 +251,10 @@ func TestPathologicalShapes(t *testing.T) {
 			if !diags.HasErrors() {
 				t.Error("accepted")
 			}
-			if took := time.Since(start); took > 30*time.Second {
+			// This only has to catch a blow-up: printing the huge exponent ran past
+			// 150 seconds. The slowest case takes 2 seconds on a laptop with the
+			// race detector, and a CI runner is about six times slower.
+			if took := time.Since(start); took > 2*time.Minute {
 				t.Errorf("took %s", took)
 			}
 		})
