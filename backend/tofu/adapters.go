@@ -23,20 +23,11 @@ var hetznerSizes = map[string]string{
 const hetznerDefaultLocation = "nbg1"
 
 func hetznerServer(r model.Resource, in Inputs) (Fragment, error) {
-	if in.DeployKey == "" {
-		return Fragment{}, fmt.Errorf("no deploy key")
-	}
-	serverType := r.Attrs["type"]
-	if serverType == "" {
-		t, ok := hetznerSizes[r.Attrs["size"]]
-		if !ok {
-			return Fragment{}, fmt.Errorf("size %q has no Hetzner server type in this adapter; set type, such as \"cpx32\"", r.Attrs["size"])
-		}
-		serverType = t
-	}
-	location := r.Attrs["location"]
-	if location == "" {
-		location = hetznerDefaultLocation
+	serverType, location, err := serverSpec{
+		name: "Hetzner", sizes: hetznerSizes, typeHint: "cpx32", location: hetznerDefaultLocation,
+	}.resolve(r, in)
+	if err != nil {
+		return Fragment{}, err
 	}
 	labels := map[string]string{"managed-by": "rac", "rac-recipe": in.Recipe}
 

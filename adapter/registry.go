@@ -44,6 +44,14 @@ var (
 	ansible = []BackendSupport{{Name: "ansible", MinVersion: "2.16"}}
 )
 
+// server is the manifest of an adapter that creates one Ubuntu server.
+func server(name, provider string, outputs ...string) Manifest {
+	return Manifest{
+		Name: name + "-server", Version: "0.1.0", Provides: "compute.server/" + name,
+		Backends: infra(provider), OS: ubuntu2404, Outputs: outputs,
+	}
+}
+
 // Builtin returns the adapters compiled into this release (the v0.3 scope).
 func Builtin() *Registry {
 	return NewRegistry(
@@ -52,6 +60,14 @@ func Builtin() *Registry {
 			Backends: infra("hetznercloud/hcloud"), OS: ubuntu2404,
 			Outputs: []string{"id", "ipv4", "ipv6"},
 		},
+		server("digitalocean", "digitalocean/digitalocean", "id", "ipv4", "ipv6"),
+		server("linode", "linode/linode", "id", "ipv4", "ipv6"),
+		server("vultr", "vultr/vultr", "id", "ipv4", "ipv6"),
+		server("gcp", "hashicorp/google", "id", "ipv4"),
+		server("aws", "hashicorp/aws", "id", "ipv4"),
+		server("contabo", "contabo/contabo", "id", "ipv4"),
+		server("upcloud", "UpCloudLtd/upcloud", "id", "ipv4"),
+		server("exoscale", "exoscale/exoscale", "id", "ipv4"),
 		Manifest{
 			Name: "cloudflare-dns", Version: "0.1.0", Provides: "dns.record/cloudflare",
 			Backends: infra("cloudflare/cloudflare"),

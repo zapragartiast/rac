@@ -76,10 +76,13 @@ type Server struct {
 	// Type is a provider-specific instance type that overrides Size.
 	Type string `hcl:"type,optional"`
 	// Location is a provider-specific location, such as "nbg1" on Hetzner.
-	// The adapter has a default.
+	// Only the Hetzner adapter has a default.
 	Location      string    `hcl:"location,optional"`
 	LocationRange hcl.Range `hcl:"location,attr_value_range"`
-	OS            OS        `hcl:"os,block"`
+	// Image is a provider-specific image ID, for a provider that cannot find
+	// an image from the os block. Only Contabo needs it.
+	Image string `hcl:"image,optional"`
+	OS    OS     `hcl:"os,block"`
 }
 
 // OS is the operating system of a server.

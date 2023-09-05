@@ -46,6 +46,41 @@ from `RAC_SECRET_*` variables named after their path, so
 None of them is stored by RaC, but the DNS token stays on the host in
 `/etc/rac/cloudflare.ini` because certificate renewal needs it.
 
+## Server providers
+
+Set `provider` in the `server` block. `location` is required everywhere except
+Hetzner. The abstract sizes `2cpu-4gb` and `4cpu-8gb` map to a checked type where
+the table says so; otherwise set `type`.
+
+| `provider` | `location` example | Sizes | Credentials |
+|---|---|---|---|
+| `hetzner` | `nbg1` | yes | `HCLOUD_TOKEN` |
+| `digitalocean` | `sgp1` | yes | `DIGITALOCEAN_TOKEN` |
+| `linode` (Akamai) | `ap-south` | yes | `LINODE_TOKEN` |
+| `vultr` | `sgp` | yes | `VULTR_API_KEY` |
+| `gcp` | `asia-southeast1-b` (zone) | yes | `GOOGLE_PROJECT`, plus the provider's usual credentials |
+| `aws` | `ap-southeast-1` | yes | The provider's usual credentials |
+| `contabo` | `SIN` | `type` required, plus `image` | `CNTB_OAUTH2_CLIENT_ID`, `_CLIENT_SECRET`, `_USER`, `_PASS` |
+| `upcloud` | `sg-sin1` | yes | `UPCLOUD_TOKEN`, or `UPCLOUD_USERNAME` and `UPCLOUD_PASSWORD` |
+| `exoscale` | `ch-gva-2` | yes | `EXOSCALE_API_KEY`, `EXOSCALE_API_SECRET` |
+
+**None of these has created a real server yet.** The adapters follow each
+provider's documentation; `RAC_TOFU_VALIDATE=1 go test ./backend/tofu -run
+Validate` checks them against the real provider schemas (it downloads every
+provider).
+
+Differences worth knowing:
+
+- RaC works as root over SSH everywhere. On AWS, Google Cloud, Exoscale and
+  UpCloud a cloud-init config allows root login with the deploy key only.
+- AWS, Google Cloud and Exoscale deny traffic by default, so RaC opens
+  ports 22, 80 and 443 to the world, and nothing else. A process without a proxy
+  is not reachable from outside there.
+- AWS and Google Cloud use the default network and reserve a static address.
+- **Contabo** sells monthly contracts: `period` is one month, and removing the
+  server cancels the contract rather than stopping a meter. Find `image` with
+  `cntb get images`.
+
 ## Usage
 
 ```bash
@@ -72,7 +107,7 @@ was found, `2` wrong invocation or a run that could not finish.
 | `plan` | Diff, change classes and gates, phases, plan file |
 | `plan/classify.go` | Change classification rules, readable as a table |
 | `state` | Orchestration state store (SQLite, pure Go): applied model, phase records, outputs, lease, orders, lifecycle, evaluation and drift history |
-| `backend/tofu` | OpenTofu adapters (Hetzner, Cloudflare), workspace rendering, runner, delete guardrail |
+| `backend/tofu` | OpenTofu adapters (servers in `servers.go`, Hetzner and Cloudflare in `adapters.go`), workspace rendering, runner, delete guardrail |
 | `backend/ansible` | Host workspace rendering, secrets for a phase, ansible-playbook runner |
 | `backend/sshhost` | Waiting for SSH and cloud-init, host key pinning, connections for checks |
 | `adapter/roles` | Ansible roles embedded in the binary; part of each adapter's checksum |

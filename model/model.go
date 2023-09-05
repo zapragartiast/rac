@@ -91,7 +91,7 @@ func Build(r *recipe.Recipe, src []byte, res *resolve.Result) Model {
 
 	if s := r.Server; s != nil {
 		add("server", KindServer, "server",
-			"provider", s.Provider, "size", s.Size, "type", s.Type, "location", s.Location,
+			"provider", s.Provider, "size", s.Size, "type", s.Type, "location", s.Location, "image", s.Image,
 			"os.name", s.OS.Name, "os.version", s.OS.Version)
 	}
 	if d := r.Domain; d != nil {

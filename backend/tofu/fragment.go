@@ -30,8 +30,11 @@ type Output struct {
 // Fragment is what one adapter contributes to a workspace.
 type Fragment struct {
 	Providers map[string]Provider
-	Data      map[string]map[string]any
-	Resources map[string]map[string]any
+	// ProviderConfig holds provider blocks, for a setting the provider needs
+	// and the Recipe knows, such as an AWS region. Never credentials.
+	ProviderConfig map[string]map[string]any
+	Data           map[string]map[string]any
+	Resources      map[string]map[string]any
 	// Outputs are keyed by RaC output name, such as "server.ipv4"; Render
 	// turns them into workspace outputs.
 	Outputs map[string]Output
@@ -59,8 +62,16 @@ type Inputs struct {
 type translator func(r model.Resource, in Inputs) (Fragment, error)
 
 var translators = map[string]translator{
-	"hetzner-server": hetznerServer,
-	"cloudflare-dns": cloudflareDNS,
+	"hetzner-server":      hetznerServer,
+	"digitalocean-server": digitaloceanServer,
+	"linode-server":       linodeServer,
+	"vultr-server":        vultrServer,
+	"gcp-server":          gcpServer,
+	"aws-server":          awsServer,
+	"contabo-server":      contaboServer,
+	"upcloud-server":      upcloudServer,
+	"exoscale-server":     exoscaleServer,
+	"cloudflare-dns":      cloudflareDNS,
 }
 
 // Workspace is a rendered workspace.
@@ -81,6 +92,7 @@ func Render(resources []model.Resource, in Inputs) (*Workspace, error) {
 	doc := struct {
 		Comment   string                               `json:"//"`
 		Terraform map[string]map[string]Provider       `json:"terraform"`
+		Provider  map[string]map[string]any            `json:"provider,omitempty"`
 		Data      map[string]map[string]map[string]any `json:"data,omitempty"`
 		Resource  map[string]map[string]map[string]any `json:"resource,omitempty"`
 		Output    map[string]Output                    `json:"output,omitempty"`
@@ -106,6 +118,12 @@ func Render(resources []model.Resource, in Inputs) (*Workspace, error) {
 				return nil, fmt.Errorf("provider %s required as %v and %v", name, prev, p)
 			}
 			required[name] = p
+		}
+		for name, cfg := range f.ProviderConfig {
+			if doc.Provider == nil {
+				doc.Provider = map[string]map[string]any{}
+			}
+			doc.Provider[name] = cfg
 		}
 		if err := merge(&doc.Data, f.Data, "data"); err != nil {
 			return nil, err
