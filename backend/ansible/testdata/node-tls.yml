@@ -8,10 +8,10 @@
       {
         "role": "certbot",
         "vars": {
-          "nginx_server_name": "app.example.com",
-          "nginx_site": "webapp-production",
-          "nginx_upstream_port": "3000",
-          "tls_hostname": "app.example.com"
+          "nginx_server_name": !unsafe "app.example.com",
+          "nginx_site": !unsafe "webapp-production",
+          "nginx_upstream_port": !unsafe "3000",
+          "tls_hostname": !unsafe "app.example.com"
         }
       }
     ]

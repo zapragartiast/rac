@@ -1,6 +1,7 @@
 // Package ansible renders the host workspace (inventory, playbooks, roles)
-// and drives ansible-playbook. Files are generated as JSON, which is valid
-// YAML, so adapters build data structures instead of templating text.
+// and drives ansible-playbook. Adapters build data structures instead of
+// templating text, and every value from a Recipe or a secret is tagged !unsafe
+// so Ansible never treats it as a template.
 package ansible
 
 import (
@@ -82,16 +83,11 @@ func PlaybookName(s plan.Stage) string {
 	return strings.ReplaceAll(strings.ToLower(s.String()), " ", "-") + ".yml"
 }
 
-type roleEntry struct {
-	Role string         `json:"role"`
-	Vars map[string]any `json:"vars,omitempty"`
-}
-
 // Playbook renders the playbook of one stage from the desired model. It holds
 // no secret values: roles read those from rac_secrets, passed in a temporary
 // file for the duration of the phase.
 func Playbook(s plan.Stage, m model.Model, reg *adapter.Registry) ([]byte, error) {
-	var roles []roleEntry
+	roles := []any{}
 	for _, r := range m.Resources {
 		if plan.StageOf(r.Kind) != s || r.Kind == model.KindProcess || r.Kind == model.KindSchedule {
 			continue
@@ -104,9 +100,13 @@ func Playbook(s plan.Stage, m model.Model, reg *adapter.Registry) ([]byte, error
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", r.ID, err)
 		}
-		roles = append(roles, roleEntry{Role: manifest.Role, Vars: vars})
+		entry := map[string]any{"role": manifest.Role}
+		if len(vars) > 0 {
+			entry["vars"] = unsafeData{vars}
+		}
+		roles = append(roles, entry)
 	}
-	return marshal([]map[string]any{{
+	return renderYAML([]any{map[string]any{
 		"name":             s.String(),
 		"hosts":            "all",
 		"gather_facts":     true,
@@ -218,7 +218,7 @@ func appVars(r model.Resource, m model.Model) (map[string]any, error) {
 			}
 			processes = append(processes, p)
 		case model.KindSchedule:
-			cal, err := OnCalendar(x.Attrs["cron"])
+			cal, err := recipe.OnCalendar(x.Attrs["cron"])
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", x.ID, err)
 			}

@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/spf13/cobra"
@@ -29,7 +32,7 @@ func newValidateCmd() *cobra.Command {
 				return err
 			}
 			if diags.HasErrors() {
-				return errInvalid
+				return diagnosedError(diags)
 			}
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "Recipe %s@%s is valid.\n", res.Recipe.Name, res.Recipe.Version)
 			return err
@@ -38,6 +41,10 @@ func newValidateCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&noColor, "no-color", false, "disable colored diagnostics")
 	return cmd
 }
+
+// maxDiagnostics is how many diagnostics are printed. Each one scans the file
+// for its source line, and nobody reads past the first screens anyway.
+const maxDiagnostics = 50
 
 func writeDiagnostics(w io.Writer, files map[string]*hcl.File, diags hcl.Diagnostics, color bool) error {
 	if len(diags) == 0 {
@@ -49,7 +56,78 @@ func writeDiagnostics(w io.Writer, files map[string]*hcl.File, diags hcl.Diagnos
 			width = uint(cols)
 		}
 	}
-	return hcl.NewDiagnosticTextWriter(w, files, width, color).WriteDiagnostics(diags)
+	shown := diags
+	if len(shown) > maxDiagnostics {
+		shown = shown[:maxDiagnostics]
+	}
+	writer := hcl.NewDiagnosticTextWriter(w, printableFiles(files), width, color)
+	if err := writer.WriteDiagnostics(printableDiagnostics(shown)); err != nil {
+		return err
+	}
+	if more := len(diags) - len(shown); more > 0 {
+		_, err := fmt.Fprintf(w, "... and %d more.\n", more)
+		return err
+	}
+	return nil
+}
+
+// printableFiles copies the sources with everything that could drive a terminal
+// masked. A Recipe from someone else is text the operator reads in their own
+// terminal, and an escape sequence in it could rewrite what they see. Masking
+// keeps every byte offset, so the ranges in diagnostics stay right.
+func printableFiles(files map[string]*hcl.File) map[string]*hcl.File {
+	out := make(map[string]*hcl.File, len(files))
+	for name, f := range files {
+		if f == nil {
+			continue
+		}
+		masked := *f
+		masked.Bytes = maskUnprintable(f.Bytes)
+		out[name] = &masked
+	}
+	return out
+}
+
+func printableDiagnostics(diags hcl.Diagnostics) hcl.Diagnostics {
+	out := make(hcl.Diagnostics, 0, len(diags))
+	for _, d := range diags {
+		if d == nil {
+			continue
+		}
+		masked := *d
+		masked.Summary = string(maskUnprintable([]byte(d.Summary)))
+		masked.Detail = string(maskUnprintable([]byte(d.Detail)))
+		out = append(out, &masked)
+	}
+	return out
+}
+
+// maskUnprintable replaces each byte of a control or format character with '?'.
+// That covers ESC, the C1 controls and the bidirectional overrides that make
+// text read differently from what it is, as well as invalid UTF-8.
+func maskUnprintable(src []byte) []byte {
+	out := bytes.Clone(src)
+	for i := 0; i < len(out); {
+		r, size := utf8.DecodeRune(out[i:])
+		if !isPrintable(r, size) {
+			for j := range size {
+				out[i+j] = '?'
+			}
+		}
+		i += size
+	}
+	return out
+}
+
+func isPrintable(r rune, size int) bool {
+	switch {
+	case r == '\n' || r == '\t' || r == '\r':
+		return true
+	case r == utf8.RuneError && size == 1:
+		return false
+	default:
+		return !unicode.IsControl(r) && !unicode.Is(unicode.Cf, r)
+	}
 }
 
 func isTerminal(w io.Writer) bool {

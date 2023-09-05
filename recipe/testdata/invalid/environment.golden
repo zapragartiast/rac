@@ -11,7 +11,7 @@ Error: Literal secret in Recipe
   on environment.rcp line 28, in recipe "demo":
   28:       DATABASE_URL = "postgres://app:s3cret@db.internal/app"
 
-The URL in DATABASE_URL contains a password. Refer to the ingredient's output, such as
+The URL in DATABASE_URL contains a password or token. Refer to the ingredient's output, such as
 datastore.postgresql.url, or use secret("<path>").
 
 Error: Reference to undeclared ingredient

@@ -115,10 +115,10 @@ func renderAppRole(t *testing.T, path string) map[string]string {
 	}
 	var parsed []struct {
 		Roles []struct {
-			Vars map[string]any `json:"vars"`
-		} `json:"roles"`
+			Vars map[string]any `yaml:"vars"`
+		} `yaml:"roles"`
 	}
-	if err := json.Unmarshal(book, &parsed); err != nil || len(parsed) == 0 || len(parsed[0].Roles) == 0 {
+	if err := yaml.Unmarshal(book, &parsed); err != nil || len(parsed) == 0 || len(parsed[0].Roles) == 0 {
 		t.Fatalf("playbook: %v", err)
 	}
 
@@ -174,14 +174,14 @@ func renderAppRole(t *testing.T, path string) map[string]string {
 	vars["rac_secrets"] = map[string]any{"app_env": map[string]string{
 		"PLAIN": "value", "TRICKY": `a"b\c$d'e`,
 	}}
-	play, err := json.Marshal([]map[string]any{{
-		"hosts": "localhost", "connection": "local", "gather_facts": false, "vars": vars,
-		"tasks": []map[string]any{{"name": "Check", "ansible.builtin.include_role": map[string]any{"name": "app", "tasks_from": "check.yml"}}},
-	}})
+	// The vars keep their !unsafe tags, so the templates see what a deploy sees.
+	tagged, err := ansible.UnsafeYAML(vars)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "check.yml"), play, 0o600); err != nil {
+	play := `[{"hosts": "localhost", "connection": "local", "gather_facts": false, "vars": ` + string(tagged) + `,
+	  "tasks": [{"name": "Check", "ansible.builtin.include_role": {"name": "app", "tasks_from": "check.yml"}}]}]`
+	if err := os.WriteFile(filepath.Join(dir, "check.yml"), []byte(play), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	runPlaybook(t, bin, dir, "check.yml")

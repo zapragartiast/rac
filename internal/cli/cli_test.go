@@ -41,7 +41,7 @@ func TestValidateExitCodes(t *testing.T) {
 		{
 			name:     "missing file",
 			args:     []string{"validate", "does-not-exist.rcp"},
-			wantCode: exitInvalid,
+			wantCode: exitUsage,
 			wantErr:  "Cannot read Recipe",
 		},
 		{
@@ -136,8 +136,10 @@ func TestLockWritesThenKeepsLock(t *testing.T) {
 	if code := Execute([]string{"doctor", path}, &out, &errb); code != exitInvalid {
 		t.Fatalf("doctor: exit %d\n%s", code, out.String())
 	}
-	if !strings.Contains(out.String(), "missing: tofu not found") {
-		t.Errorf("doctor output:\n%s", out.String())
+	for _, want := range []string{"Locked backend not available", "tofu not found"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("doctor output lacks %q:\n%s", want, out.String())
+		}
 	}
 }
 
@@ -145,6 +147,9 @@ func TestDoctorWithoutLock(t *testing.T) {
 	withDetector(t, fakeDetector{"opentofu": "1.10.6", "ansible": "2.18.3"})
 	var out, errb bytes.Buffer
 	path := filepath.Join(t.TempDir(), "recipe.rcp")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if code := Execute([]string{"doctor", path}, &out, &errb); code != exitOK {
 		t.Fatalf("doctor: exit %d\n%s", code, out.String())
 	}

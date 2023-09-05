@@ -17,7 +17,7 @@ Error: Invalid replicas
   on application-shape.rcp line 29, in recipe "demo":
   29:       replicas = 0
 
-replicas must be at least 1.
+replicas must be between 1 and 256.
 
 Error: Duplicate process
 

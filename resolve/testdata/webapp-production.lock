@@ -20,7 +20,7 @@ adapter "app-systemd" {
   provides = "app.processes"
   version  = "0.1.0"
   backend  = "ansible"
-  checksum = "sha256:5c90371add8cb29db27ba73d3cd72441720747893afe259555148db01a6938f9"
+  checksum = "sha256:e4dfe277ca00a69d0da8ecfc55170bb0f0f5d9c9ae71f3768a55fb9adf88c4ce"
 }
 
 adapter "certbot-cloudflare" {
@@ -66,7 +66,7 @@ adapter "postgresql-pgdg" {
   version  = "0.1.0"
   backend  = "ansible"
   resolved = "18.x"
-  checksum = "sha256:41389f314c567e2b545a64510e97aaaf3381a2cf0129d39107fa381996e40d5c"
+  checksum = "sha256:f9f1ca65da60c0d0c4583b9584a89b6156b7612e774e306de8b4a94c9fad7cdb"
 }
 
 adapter "redis-ubuntu" {

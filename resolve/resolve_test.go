@@ -303,3 +303,53 @@ func parseInline(t *testing.T, src string) (*recipe.Recipe, []byte) {
 	}
 	return res.Recipe, []byte(src)
 }
+
+func checkOf(t *testing.T, checks []resolve.FamilyCheck, f backend.Family) resolve.FamilyCheck {
+	t.Helper()
+	for _, c := range checks {
+		if c.Family == f {
+			return c
+		}
+	}
+	t.Fatalf("no check for family %s", f)
+	return resolve.FamilyCheck{}
+}
+
+func TestCheckBackendsWithoutALock(t *testing.T) {
+	checks := resolve.CheckBackends(context.Background(), nil, resolve.Options{Detector: fakeDetector{"terraform": "1.9.0"}})
+	if c := checkOf(t, checks, backend.Infra); !c.Usable || c.Backend != "terraform" || c.Constraint != ">= 1.5, < 2.0" {
+		t.Errorf("infra: %+v", c)
+	}
+	if c := checkOf(t, checks, backend.Host); c.Usable || c.Summary != "No usable backend" || !strings.Contains(c.Detail, "ansible-playbook not found") {
+		t.Errorf("host: %+v", c)
+	}
+}
+
+// The range comes from this rcp and the adapters in the lock, never from the
+// constraint the lock records.
+func TestCheckBackendsUsesTheComputedRange(t *testing.T) {
+	reg := adapter.NewRegistry(adapter.Manifest{
+		Name: "strict", Version: "0.1.0", Provides: "compute.server/strict",
+		Backends: []adapter.BackendSupport{{Name: "opentofu", MinVersion: "1.9"}},
+	})
+	existing := &lock.Lock{
+		Backends: []lock.Backend{{Name: "opentofu", Constraint: ">= 1.0, < 2.0", Resolved: "1.8.5"}},
+		Adapters: []lock.Adapter{{Name: "strict"}, {Name: "not-in-this-rcp"}},
+	}
+	opts := resolve.Options{Registry: reg, Detector: fakeDetector{"opentofu": "1.8.5", "ansible": "2.18.3"}}
+	c := checkOf(t, resolve.CheckBackends(context.Background(), existing, opts), backend.Infra)
+	if c.Usable || c.Backend != "opentofu" || c.Constraint != ">= 1.9, < 2.0" || c.Summary != "Backend version outside the lock" {
+		t.Errorf("got %+v", c)
+	}
+}
+
+// A usable Terraform does not help a lock that pins OpenTofu, because their state
+// diverges. Doctor has to say what a resolution would.
+func TestCheckBackendsNeverFallsBack(t *testing.T) {
+	existing := &lock.Lock{Backends: []lock.Backend{{Name: "opentofu", Constraint: ">= 1.8, < 2.0", Resolved: "1.10.6"}}}
+	opts := resolve.Options{Detector: fakeDetector{"terraform": "1.9.0", "ansible": "2.18.3"}}
+	c := checkOf(t, resolve.CheckBackends(context.Background(), existing, opts), backend.Infra)
+	if c.Usable || c.Backend != "opentofu" || !strings.Contains(c.Detail, "never falls back") {
+		t.Errorf("fell back to another backend: %+v", c)
+	}
+}

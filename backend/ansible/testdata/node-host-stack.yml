@@ -8,35 +8,35 @@
       {
         "role": "nginx",
         "vars": {
-          "nginx_server_name": "app.example.com",
-          "nginx_site": "webapp-production",
-          "nginx_upstream_port": "3000"
+          "nginx_server_name": !unsafe "app.example.com",
+          "nginx_site": !unsafe "webapp-production",
+          "nginx_upstream_port": !unsafe "3000"
         }
       },
       {
         "role": "node",
         "vars": {
-          "node_series": "22"
+          "node_series": !unsafe "22"
         }
       },
       {
         "role": "postgresql",
         "vars": {
-          "pg_database": "app",
+          "pg_database": !unsafe "app",
           "pg_extensions": [
-            "vector"
+            !unsafe "vector"
           ],
           "pg_packages": [
-            "postgresql-18-pgvector"
+            !unsafe "postgresql-18-pgvector"
           ],
-          "pg_series": "18",
-          "pg_user": "app"
+          "pg_series": !unsafe "18",
+          "pg_user": !unsafe "app"
         }
       },
       {
         "role": "redis",
         "vars": {
-          "redis_series": "8"
+          "redis_series": !unsafe "8"
         }
       }
     ]

@@ -8,42 +8,42 @@
       {
         "role": "app",
         "vars": {
-          "rac_app": "app",
-          "rac_app_mode": "systemd",
+          "rac_app": !unsafe "app",
+          "rac_app_mode": !unsafe "systemd",
           "rac_build_commands": [
-            "npm ci",
-            "npm run build"
+            !unsafe "npm ci",
+            !unsafe "npm run build"
           ],
           "rac_env_names": [
-            "DATABASE_URL",
-            "NODE_ENV",
-            "REDIS_URL"
+            !unsafe "DATABASE_URL",
+            !unsafe "NODE_ENV",
+            !unsafe "REDIS_URL"
           ],
-          "rac_image": "",
+          "rac_image": !unsafe "",
           "rac_processes": [
             {
-              "command": "node dist/server.js",
-              "name": "web",
+              "command": !unsafe "node dist/server.js",
+              "name": !unsafe "web",
               "port": 3000,
               "replicas": 1
             },
             {
-              "command": "node dist/worker.js",
-              "name": "worker",
+              "command": !unsafe "node dist/worker.js",
+              "name": !unsafe "worker",
               "replicas": 2
             }
           ],
-          "rac_ref": "main",
+          "rac_ref": !unsafe "main",
           "rac_release_commands": [
-            "npm run migrate"
+            !unsafe "npm run migrate"
           ],
-          "rac_repository": "git@example.com:company/app.git",
-          "rac_root": "/opt/rac/app",
+          "rac_repository": !unsafe "git@example.com:company/app.git",
+          "rac_root": !unsafe "/opt/rac/app",
           "rac_schedules": [
             {
-              "command": "node dist/cleanup.js",
-              "name": "cleanup",
-              "on_calendar": "*-*-* 03:00:00"
+              "command": !unsafe "node dist/cleanup.js",
+              "name": !unsafe "cleanup",
+              "on_calendar": !unsafe "*-*-* 03:00:00"
             }
           ]
         }

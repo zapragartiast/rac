@@ -227,9 +227,13 @@ func TestProvidersValidate(t *testing.T) {
 	if err != nil {
 		t.Skip("tofu is not installed")
 	}
+	files := map[string]string{"hetzner": filepath.Join("testdata", "webapp-production.main.tf.json")}
 	for _, s := range servers {
-		t.Run(s.provider, func(t *testing.T) {
-			raw, err := os.ReadFile(filepath.Join("testdata", "servers", s.provider+".main.tf.json"))
+		files[s.provider] = filepath.Join("testdata", "servers", s.provider+".main.tf.json")
+	}
+	for provider, file := range files {
+		t.Run(provider, func(t *testing.T) {
+			raw, err := os.ReadFile(file) //nolint:gosec // a test's own golden file
 			if err != nil {
 				t.Fatal(err)
 			}

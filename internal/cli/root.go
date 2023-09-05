@@ -14,12 +14,17 @@ import (
 // Recipe from a broken invocation.
 const (
 	exitOK      = 0
-	exitInvalid = 1 // the Recipe has errors
-	exitUsage   = 2 // wrong flags or arguments, unreadable input
+	exitInvalid = 1 // a file was read and is wrong, or a check found a problem
+	exitUsage   = 2 // wrong flags or arguments, a file that could not be read
 )
 
-// errInvalid marks a command that ran correctly but found errors to report.
-var errInvalid = errors.New("recipe has errors")
+var (
+	// errInvalid marks a command that ran correctly but found errors to report.
+	errInvalid = errors.New("recipe has errors")
+	// errUnreadable marks a command that could not read a file it needs. Its
+	// diagnostic is already printed, so only the exit code is left to give.
+	errUnreadable = errors.New("unreadable input")
+)
 
 // Version is set at build time with -ldflags "-X radiant/rac/internal/cli.Version=...".
 var Version = "dev"
@@ -62,8 +67,10 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		return exitOK
 	case errors.Is(err, errInvalid):
 		return exitInvalid
+	case errors.Is(err, errUnreadable):
+		return exitUsage
 	default:
-		_, _ = fmt.Fprintf(stderr, "Error: %s\n", err)
+		_, _ = fmt.Fprintf(stderr, "Error: %s\n", maskUnprintable([]byte(err.Error())))
 		return exitUsage
 	}
 }

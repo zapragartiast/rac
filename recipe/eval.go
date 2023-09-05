@@ -10,28 +10,48 @@ import (
 	"github.com/zclconf/go-cty/cty"
 	"github.com/zclconf/go-cty/cty/convert"
 	"github.com/zclconf/go-cty/cty/function"
+
+	"radiant/rac/internal/source"
 )
 
 // IsSet reports whether an optional expression attribute was written.
 func IsSet(e hcl.Expression) bool { return e != nil && isSet(e) }
 
+// parseExpression parses expression text stored in a plan or the state, under
+// the same rules as a Recipe, because those files can be edited after a Recipe
+// was validated.
+func parseExpression(src string) (hclsyntax.Expression, error) {
+	const name = "expression"
+	if diags := source.Check(name, []byte(src)); diags.HasErrors() {
+		return nil, fmt.Errorf("%w", diags)
+	}
+	expr, diags := hclsyntax.ParseExpression([]byte(src), name, hcl.InitialPos)
+	if diags.HasErrors() {
+		return nil, fmt.Errorf("%w", diags)
+	}
+	if expr == nil {
+		return nil, fmt.Errorf("%.100s is not an expression", src)
+	}
+	if diags := checkNoComputation(expr); diags.HasErrors() {
+		return nil, fmt.Errorf("%w", diags)
+	}
+	return expr, nil
+}
+
 // SecretRefs returns the secret paths an expression's source text uses,
 // sorted and without duplicates.
 func SecretRefs(src string) ([]string, error) {
-	expr, diags := hclsyntax.ParseExpression([]byte(src), "expression", hcl.InitialPos)
-	if diags.HasErrors() {
-		return nil, diags
-	}
-	if expr == nil {
-		return nil, fmt.Errorf("%s is not an expression", src)
+	expr, err := parseExpression(src)
+	if err != nil {
+		return nil, err
 	}
 	var refs []string
-	diags = hclsyntax.VisitAll(expr, func(n hclsyntax.Node) hcl.Diagnostics {
+	diags := hclsyntax.VisitAll(expr, func(n hclsyntax.Node) hcl.Diagnostics {
 		call, ok := n.(*hclsyntax.FunctionCallExpr)
 		if !ok || call.Name != "secret" || len(call.Args) != 1 {
 			return nil
 		}
-		if path, ok := literalString(call.Args[0]); ok && !slices.Contains(refs, path) {
+		if path, ok := source.LiteralString(call.Args[0]); ok && !slices.Contains(refs, path) {
 			refs = append(refs, path)
 		}
 		return nil
@@ -47,12 +67,9 @@ func SecretRefs(src string) ([]string, error) {
 // time. values holds outputs by dotted name, such as "datastore.redis.url";
 // secret resolves secret() calls.
 func EvalString(src string, values map[string]string, secret func(string) (string, error)) (string, error) {
-	expr, diags := hclsyntax.ParseExpression([]byte(src), "expression", hcl.InitialPos)
-	if diags.HasErrors() {
-		return "", diags
-	}
-	if expr == nil {
-		return "", fmt.Errorf("%s is not an expression", src)
+	expr, err := parseExpression(src)
+	if err != nil {
+		return "", err
 	}
 	ctx := &hcl.EvalContext{
 		Variables: nest(values),

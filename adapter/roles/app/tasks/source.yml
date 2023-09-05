@@ -7,7 +7,8 @@
     cache_valid_time: 3600
 
 - name: Resolve the ref to a commit
-  ansible.builtin.command: "git ls-remote {{ rac_repository }} {{ rac_ref }}"
+  ansible.builtin.command:
+    argv: [git, ls-remote, --, "{{ rac_repository }}", "{{ rac_ref }}"]
   environment:
     GIT_SSH_COMMAND: ssh -o StrictHostKeyChecking=accept-new
   register: app_ls_remote

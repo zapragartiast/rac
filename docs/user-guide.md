@@ -11,7 +11,8 @@ You need:
 - **Go 1.26** and **GNU make**, to build `rcp` from source.
 - **OpenTofu 1.8 or later**, or **Terraform 1.5 or later**, to create servers and DNS records.
 - **Ansible 2.16 or later**, which provides `ansible-playbook`, to configure the server.
-- **A Hetzner Cloud API token**, and **a Cloudflare API token** that can edit DNS for your domain.
+- **An API token for your server provider**, such as a Hetzner Cloud token. The section Choose a server provider lists the variables for each provider.
+- **A Cloudflare API token** that can edit DNS for your domain.
 - **A domain managed by Cloudflare.**
 
 RaC creates its own SSH key, so you do not set up SSH yourself. Servers must run Ubuntu 24.04, which is the only operating system RaC supports in this release.
@@ -96,6 +97,67 @@ The `evaluate` block lists checks that run after each deploy. Here the app must 
 
 The `ref` decides what you deploy. A Recipe that follows a branch reports drift when that branch moves.
 
+## What a Recipe may hold
+
+A Recipe can come from someone else, so opening or planning one must not run their code on your machine. `validate` refuses the values below before anything is created.
+
+Each value is one of these:
+
+- A literal, such as `"production"` or `3000`
+- A reference to another part of the Recipe, such as `datastore.redis.url`
+- A secret, such as `secret("production/app/postgres")`
+- A string that combines them, such as `"http://${server.ipv4}:8080/"`
+
+Parentheses, operators, conditionals, `for` and splats are errors, because a Recipe states values and does not compute them.
+
+Other rules apply to specific values:
+
+| Value | Rule |
+| --- | --- |
+| Secrets in `environment` | A name that looks sensitive, such as `DB_PASSWORD`, `SESSION_KEY`, `JWT` or `SENTRY_DSN`, cannot hold a literal string or number. Use `secret("<path>")`. This also catches harmless names such as `TOKEN_TTL` |
+| URLs in `environment` | A URL cannot hold a password, and an `http://` or `https://` URL cannot hold a token. `"postgres://app:${secret("db/pw")}@host/app"` is fine |
+| Line breaks in `environment` | A value cannot contain one, because an environment file cannot hold it |
+| `repository` | `https://host/path`, `ssh://host/path` or `user@host:path`, with no password or token. Plain `http://` and local paths are refused. Fetch a private repository over SSH |
+| `ref` | A branch, tag or commit: letters, digits, `.`, `_`, `/` and `-`, starting with a letter or digit |
+| `image` in `application` | A full image reference with an exact tag or digest, such as `registry.example.com/company/app:1.4.2` |
+| `recipe` name | At most 59 characters: lower-case letters, digits and `-`, starting with a letter and ending with a letter or digit |
+| `application` name | At most 28 characters: lower-case letters, digits, `_` and `-`, starting with a letter. It cannot be `postgres`, `template0`, `template1`, `public` or `none`, or start with `pg-` or `pg_` |
+| `process`, `schedule` and `http` names | At most 64 characters, with the same letters as an `application` name |
+| `cron` | Five fields of numbers, `*`, lists, ranges and `*/step`, within each field's range. Day names such as `MON` are refused; use `1` |
+| `replicas` | From 1 to 256 |
+| `commands` in `build` and `release` | None may be empty |
+| `http` check | Needs a `proxy` block or a `process "web"` with a port, so there is something to request |
+
+The file itself can be at most 1 MiB, with lines of at most 16 KiB and at most 32 levels of nesting. `recipe.lock` has the same limits. It also holds plain strings only, with one known backend for each phase. `rcp` writes it that way, so this only matters if someone edits or merges it by hand.
+
+`command` and `commands` stay free text, and so do the literal values in `environment`. They run on the server as your application, so text such as `docker inspect --format '{{.State}}'` works as written.
+
+## Choose a server provider
+
+The `provider` in the `server` block decides where your server is created. The examples use Hetzner. RaC supports nine providers in this release:
+
+| `provider` | `location` example | Sizes | Credentials to set |
+| --- | --- | --- | --- |
+| `hetzner` | `nbg1` (optional, defaults to `nbg1`) | Yes | `HCLOUD_TOKEN` |
+| `digitalocean` | `sgp1` | Yes | `DIGITALOCEAN_TOKEN` |
+| `linode` | `ap-south` | Yes | `LINODE_TOKEN` |
+| `vultr` | `sgp` | Yes | `VULTR_API_KEY` |
+| `gcp` | `asia-southeast1-b` (a zone, not a region) | Yes | `GOOGLE_PROJECT`, plus your usual Google credentials |
+| `aws` | `ap-southeast-1` | Yes | Your usual AWS credentials |
+| `contabo` | `SIN` | No: set `type` and `image` | `CNTB_OAUTH2_CLIENT_ID`, `CNTB_OAUTH2_CLIENT_SECRET`, `CNTB_OAUTH2_USER`, `CNTB_OAUTH2_PASS` |
+| `upcloud` | `sg-sin1` | Yes | `UPCLOUD_TOKEN`, or `UPCLOUD_USERNAME` and `UPCLOUD_PASSWORD` |
+| `exoscale` | `ch-gva-2` | Yes | `EXOSCALE_API_KEY`, `EXOSCALE_API_SECRET` |
+
+Keep these points in mind:
+
+- Every provider except Hetzner needs a `location`.
+- A size such as `4cpu-8gb` is mapped to a provider server type only where the table in the code lists it. For any other size, set `type` to the provider's own type name, such as `s-4vcpu-8gb` on DigitalOcean.
+- Contabo sells monthly contracts. `period` is one month, and removing the server cancels the contract rather than stopping a meter. Find your `image` ID with `cntb get images`.
+- AWS, Google Cloud and Exoscale block all traffic by default. RaC opens ports 22, 80 and 443 to everyone and nothing else. An app port without a proxy in front of it is not reachable from outside.
+- The eight providers added in commit `f7bac64` have not created a real server yet. Check the first deploy on any of them closely.
+
+Some provider rules, such as a size with no mapping or a missing Contabo image, are checked only when `deploy` starts the Infrastructure phase. `validate` and `plan` do not catch them. The troubleshooting table lists the messages.
+
 ## Check and lock the Recipe
 
 Run these three commands before you plan anything. None of them changes infrastructure.
@@ -106,11 +168,13 @@ Run these three commands before you plan anything. None of them changes infrastr
 ./bin/rcp doctor recipe.rcp
 ```
 
-- **`validate`** checks the syntax and the schema. It makes no network calls. A valid Recipe prints `Recipe my-app@1.0.0 is valid.` An invalid one prints the file, the line and the reason.
+- **`validate`** checks the syntax and the schema. It makes no network calls. A valid Recipe prints `Recipe my-app@1.0.0 is valid.` An invalid one prints the file, the line and the reason, for at most 50 errors, and says how many more it left out. The section What a Recipe may hold lists what it refuses.
 - **`lock`** chooses an adapter and a backend for each part of the Recipe, then writes `recipe.lock` next to it. Commit the lock file with the Recipe, so everyone deploys with the same choices.
-- **`doctor`** lists the backends installed on your machine, with their versions, and checks them against the lock.
+- **`doctor`** lists the backends installed on your machine, with their versions, and tells you whether `lock`, `plan` and `deploy` can use them. It applies the same rules as `lock`, and changes nothing. It checks backends only, so run `lock` to find out whether the lock still fits the Recipe. Naming a Recipe that does not exist is an error. With no argument and no `recipe.rcp`, it still checks your machine.
 
 When you want newer adapters or backend versions, run `./bin/rcp lock update recipe.rcp`. It keeps the backend you chose before.
+
+You need the same command after upgrading `rcp`, if `lock` or `plan` reports `Locked adapter changed`. An adapter's checksum covers its Ansible role, so a changed role means the lock no longer matches. RaC stops rather than accept the change for you. Commit the updated lock.
 
 ## Preview changes with plan
 
@@ -195,6 +259,8 @@ export CLOUDFLARE_API_TOKEN="<your Cloudflare token>"
 export RAC_SECRET_PRODUCTION_APP_POSTGRES="<the Postgres password>"
 ```
 
+For another server provider, set the variables listed for it in Choose a server provider.
+
 Each `secret("<path>")` in a Recipe reads the variable named after its path. Capital letters and digits stay, lower-case letters become upper case, and every other character becomes `_`. So `secret("production/app/postgres")` reads `RAC_SECRET_PRODUCTION_APP_POSTGRES`. A secret value is held in memory only while the phase that needs it runs.
 
 Two things to know:
@@ -222,19 +288,41 @@ A resource with several changes takes the highest class among them. Read the `Ga
 Every command exits with one of three codes, so scripts can tell the cases apart:
 
 - `0`: success
-- `1`: the Recipe has errors, an evaluation failed, or drift was found
+- `1`: the Recipe or the lock has errors, `doctor` found a phase with no usable backend, an evaluation failed, or drift was found
 - `2`: a wrong command or flag, unreadable input, or a run that could not finish
 
 | What you see | Likely cause | What to do |
 | --- | --- | --- |
 | Errors with a file and line number from `validate` | The Recipe has a syntax or schema error | Fix the line shown, then run `validate` again |
 | `Missing runtime` | An `application` has no `runtime` block | Add a `runtime` block. This release supports `node` and `container` |
+| `Cannot read Recipe` or `Cannot read lock` | The file is missing, is not a regular file, lacks read permission, or is larger than 1 MiB. The exit code is `2`, because the problem is the path or the file and not what it says. A lock that does not exist yet is fine | Check the path and the file |
+| `Line too long` or `File too complex` | The file breaks a limit in What a Recipe may hold | Shorten the line or remove the nesting |
+| `Expression not allowed` | A value computes something, for example with parentheses or an operator | Write a literal, a reference or `secret("<path>")` |
+| `Literal secret in Recipe` | A sensitive name holds a literal, or a URL holds a password or token | Use `secret("<path>")`, or refer to an output such as `datastore.postgresql.url` |
+| `Invalid repository` | The address has credentials, or is not an `https://`, `ssh://` or `user@host:path` address | Use one of those forms. Fetch a private repository over SSH |
+| `Invalid application name` or `Reserved application name` | The label is too long, has other characters, or cannot name a PostgreSQL role and database | Choose a name that follows What a Recipe may hold |
+| `Invalid cron expression` | A field is out of range or uses a form RaC cannot convert, such as `MON` | Use numbers, `*`, lists, ranges and `*/step` |
+| `Locked adapter changed` from `lock` or `plan` | This `rcp` ships a different version of an adapter than the lock pins, usually after an upgrade | Run `rcp lock update`, then commit the lock |
 | `stale plan` from `deploy` | The Recipe, the lock or the applied state changed after `plan` | Run `plan` again and deploy the new file |
 | `needs approval (--approve-replace)` | The plan has a change of class `replace` | Add `--approve-replace` to `deploy` |
 | `nothing has been applied` from `evaluate` or `reconcile` | No successful deploy exists yet | Deploy first, then check |
 | `host key changed` | The server presents a different SSH key from the pinned one | Check that the server is the one you expect before going on |
+| `Invalid location` from `validate`, such as `"nbg_1" is not a location name` | A location holds something other than letters, digits and hyphens, or starts with a hyphen | Use the provider's own location code, such as `nbg1` on Hetzner or `SIN` on Contabo |
+| `size "<size>" has no <Provider> server type` from `deploy` | The abstract size has no mapping for that provider | Set `type` to a provider type, such as `s-4vcpu-8gb` on DigitalOcean |
+| `the <Provider> adapter needs location` from `deploy` | The provider has no default location | Set `location`, as in Choose a server provider |
+| `the Contabo adapter needs image` from `deploy` | Contabo has no image lookup | Set `image` to an Ubuntu image ID, listed with `cntb get images` |
+| `the <Provider> adapter takes its image from the os block; remove image` from `deploy` | `image` is set on a provider that does not use it | Remove `image`. Only Contabo accepts it |
+| `location "<value>" is not a Google Cloud zone` from `deploy` | The Google Cloud location is a region, not a zone | Use a zone such as `asia-southeast1-b` |
 | `<tool> not found on PATH` | OpenTofu, Terraform or Ansible is not installed | Install it, then check with `rcp doctor` |
-| `Backend version outside the lock` | An installed backend does not match the locked version range | Install a matching version, or see the note below |
+| `<tool> is only on a relative PATH entry` | The tool was found through a PATH entry such as `.`, and RaC does not run those, so a repository cannot plant one | Install it in an absolute directory, or remove the relative entry from `PATH` |
+| `<tool> did not report its version within 10s` | The tool or a wrapper around it hangs | Run `<tool> --version` yourself to see where it stops |
+| `<tool> printed more than 65536 bytes` | A wrapper is broken or is not the real tool | Run `which <tool>` and check what it is |
+| `<tool> failed to report its version` | The tool cannot start. The rest of the line is its own message, for example that Ansible needs a UTF-8 locale | Fix what the message says, such as setting `LC_ALL=C.UTF-8` |
+| `recipe: stat <path>` or `recipe: <path> is not a regular file` from `doctor` | The Recipe you named does not exist. The exit code is `2` | Check the path |
+| `Expression not allowed in lock` or `Invalid lock value` | `recipe.lock` holds something `rcp` never writes. It may have been edited by hand or may have come from someone you do not trust | Read the line shown. If the file is wrong, restore it from version control, or delete it and run `rcp lock` |
+| `Conflicting backends in lock` | The lock pins two backends for one phase, usually after a merge | Keep the backend that created this deployment and delete the other block |
+| `Unknown backend in lock` or `Invalid constraint in lock` | A `backend` block in the lock is wrong | Correct the block, or delete the lock and run `rcp lock` |
+| `Backend version outside the lock` | An installed backend is outside the version range this `rcp` and its adapters accept | Install a matching version, or see the note below |
 | `Not supported in RaC v0.3` | The Recipe uses a block that belongs to a later release | Remove the block. The list is in the technical documentation, under Language and model |
 | A deploy ends in `FAILED` | A phase or a check failed | Run `rcp status`, then read the receipt in `.rac/receipts/` |
 

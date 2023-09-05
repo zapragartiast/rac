@@ -104,10 +104,18 @@ func Render(resources []model.Resource, in Inputs) (*Workspace, error) {
 	in.Exports = map[string]string{}
 	env := map[string]bool{}
 
+	if err := refuseInterpolation("recipe name", in.Recipe); err != nil {
+		return nil, err
+	}
 	for _, r := range resources {
 		t, ok := translators[r.Adapter]
 		if !ok {
 			return nil, fmt.Errorf("adapter %s cannot render for OpenTofu", r.Adapter)
+		}
+		for _, name := range slices.Sorted(maps.Keys(r.Attrs)) {
+			if err := refuseInterpolation(r.ID+" "+name, r.Attrs[name]); err != nil {
+				return nil, err
+			}
 		}
 		f, err := t(r, in)
 		if err != nil {
@@ -157,6 +165,17 @@ func Render(resources []model.Resource, in Inputs) (*Workspace, error) {
 	ws.JSON = buf.Bytes()
 	ws.Env = slices.Sorted(maps.Keys(env))
 	return ws, nil
+}
+
+// refuseInterpolation keeps model values out of OpenTofu's template language.
+// Strings in main.tf.json are templates, so "${file(...)}" in a server type
+// would read files from this machine during plan. Encoding it as JSON does not
+// help. Only ref, which adapters call with their own addresses, writes one.
+func refuseInterpolation(what, value string) error {
+	if strings.Contains(value, "${") || strings.Contains(value, "%{") {
+		return fmt.Errorf("%s holds template syntax, which OpenTofu would evaluate on this machine", what)
+	}
+	return nil
 }
 
 // merge adds a fragment's "type → name → body" blocks, refusing duplicates.

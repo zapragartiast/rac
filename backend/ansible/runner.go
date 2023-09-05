@@ -26,7 +26,7 @@ type Runner struct {
 	Env []string
 }
 
-// Run applies a playbook. secretsFile, a JSON file of {"rac_secrets": ...}, is
+// Run applies a playbook. secretsFile, a YAML file of {"rac_secrets": ...}, is
 // passed as extra vars. Ansible reports task failures on stdout, so both
 // streams go into the error, which the caller redacts.
 func (r Runner) Run(ctx context.Context, dir, playbook, secretsFile string) error {
@@ -85,11 +85,11 @@ func (r Runner) env(dir string) []string {
 // WriteSecretsFile stores vars in a new 0600 temporary file. The caller
 // removes it when the phase ends.
 func WriteSecretsFile(vars map[string]any) (string, error) {
-	data, err := marshal(map[string]any{"rac_secrets": vars})
+	data, err := renderYAML(map[string]any{"rac_secrets": unsafeData{vars}})
 	if err != nil {
 		return "", err
 	}
-	f, err := os.CreateTemp("", "rac-secrets-*.json")
+	f, err := os.CreateTemp("", "rac-secrets-*.yml")
 	if err != nil {
 		return "", err
 	}

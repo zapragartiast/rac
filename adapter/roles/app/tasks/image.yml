@@ -1,6 +1,7 @@
 ---
 - name: Pull the image
-  ansible.builtin.command: "docker pull {{ rac_image }}"
+  ansible.builtin.command:
+    argv: [docker, pull, "{{ rac_image }}"]
   register: app_pull
   changed_when: "'Downloaded newer image' in app_pull.stdout"
 
@@ -8,7 +9,7 @@
   ansible.builtin.set_fact:
     app_release_dir: "{{ rac_root }}/releases/{{ rac_image | hash('sha256') }}"
     app_release_user: root
-    app_release_prefix: "/usr/bin/docker run --rm --network host {{ rac_env_names | map('regex_replace', '^', '-e ') | join(' ') }} {{ rac_image }}"
+    app_release_prefix: "/usr/bin/docker run --rm --network host {{ rac_env_names | map('regex_replace', '^', '-e ') | join(' ') }} {{ rac_image | quote }}"
 
 - name: Create the release directory
   ansible.builtin.file:

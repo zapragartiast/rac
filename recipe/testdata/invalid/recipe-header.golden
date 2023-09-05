@@ -3,7 +3,8 @@ Error: Invalid Recipe name
   on recipe-header.rcp line 1, in recipe "Demo_App":
    1: recipe "Demo_App" {
 
-"Demo_App" must be lowercase letters, digits and '-', starting with a letter.
+"Demo_App" must be at most 59 lowercase letters, digits and '-', starting with a letter and ending
+with a letter or digit.
 
 Error: Invalid Recipe version
 

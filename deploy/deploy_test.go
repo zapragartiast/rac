@@ -428,7 +428,7 @@ func TestSecretsStayOutOfEverythingStored(t *testing.T) {
 		if strings.Contains(string(b), "postgresql://app:"+testPassword+"@127.0.0.1:5432/app") {
 			sawURL = true
 		}
-		if args[0] == "tls.yml" && strings.Contains(string(b), `"cloudflare_api_token": "token"`) {
+		if args[0] == "tls.yml" && strings.Contains(string(b), `"cloudflare_api_token": !unsafe "token"`) {
 			sawToken = true
 		}
 		if args[0] != "tls.yml" && strings.Contains(string(b), "cloudflare_api_token") {

@@ -158,14 +158,14 @@ func Checks(in Inputs) ([]Check, error) {
 			}
 			for i := 1; i <= replicas; i++ {
 				remote(fmt.Sprintf("%s.%d.running", r.ID, i),
-					fmt.Sprintf("systemctl is-active --quiet rac-%s-%s@%d.service", app, name, i))
+					"systemctl is-active --quiet "+shellQuote(fmt.Sprintf("rac-%s-%s@%d.service", app, name, i)))
 			}
 			if port := r.Attrs["port"]; port != "" {
 				remote(r.ID+".port", "bash -c "+shellQuote("</dev/tcp/127.0.0.1/"+port))
 			}
 		case model.KindSchedule:
-			remote(r.ID+".timer", fmt.Sprintf("systemctl is-enabled --quiet rac-%s-%s.timer && systemctl is-active --quiet rac-%s-%s.timer",
-				app, strings.TrimPrefix(r.ID, "app.schedule."), app, strings.TrimPrefix(r.ID, "app.schedule.")))
+			timer := shellQuote(fmt.Sprintf("rac-%s-%s.timer", app, strings.TrimPrefix(r.ID, "app.schedule.")))
+			remote(r.ID+".timer", "systemctl is-enabled --quiet "+timer+" && systemctl is-active --quiet "+timer)
 		}
 	}
 	for _, c := range in.Model.Checks {
@@ -216,7 +216,7 @@ func addDatastore(m model.Model, r model.Resource, remote func(string, string)) 
 					name = "vector"
 				}
 				remote(r.ID+".extension."+e, fmt.Sprintf("runuser -u postgres -- psql -X -tAc %s -d %s | grep -q 1",
-					shellQuote("SELECT 1 FROM pg_extension WHERE extname = '"+name+"'"), db))
+					shellQuote("SELECT 1 FROM pg_extension WHERE extname = '"+strings.ReplaceAll(name, "'", "''")+"'"), shellQuote(db)))
 			}
 		}
 	case "redis-ubuntu":

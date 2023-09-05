@@ -74,15 +74,17 @@ type Server struct {
 	Size      string    `hcl:"size,optional"`
 	SizeRange hcl.Range `hcl:"size,attr_value_range"`
 	// Type is a provider-specific instance type that overrides Size.
-	Type string `hcl:"type,optional"`
+	Type      string    `hcl:"type,optional"`
+	TypeRange hcl.Range `hcl:"type,attr_value_range"`
 	// Location is a provider-specific location, such as "nbg1" on Hetzner.
 	// Only the Hetzner adapter has a default.
 	Location      string    `hcl:"location,optional"`
 	LocationRange hcl.Range `hcl:"location,attr_value_range"`
 	// Image is a provider-specific image ID, for a provider that cannot find
 	// an image from the os block. Only Contabo needs it.
-	Image string `hcl:"image,optional"`
-	OS    OS     `hcl:"os,block"`
+	Image      string    `hcl:"image,optional"`
+	ImageRange hcl.Range `hcl:"image,attr_value_range"`
+	OS         OS        `hcl:"os,block"`
 }
 
 // OS is the operating system of a server.
@@ -132,8 +134,9 @@ type Datastore struct {
 // Application is the dish being served: the code, how it is built and
 // released, and the processes that run it.
 type Application struct {
-	Name     string    `hcl:"name,label"`
-	DefRange hcl.Range `hcl:",def_range"`
+	Name      string    `hcl:"name,label"`
+	NameRange hcl.Range `hcl:"name,label_range"`
+	DefRange  hcl.Range `hcl:",def_range"`
 
 	Cuisine      string    `hcl:"cuisine,optional"`
 	CuisineRange hcl.Range `hcl:"cuisine,attr_value_range"`
@@ -168,6 +171,8 @@ type Build struct {
 
 // Release lists commands run once per release, such as migrations.
 type Release struct {
+	DefRange hcl.Range `hcl:",def_range"`
+
 	Commands []string `hcl:"commands"`
 }
 

@@ -149,27 +149,6 @@ func TestEveryReferableOutputHasAValue(t *testing.T) {
 	}
 }
 
-func TestOnCalendar(t *testing.T) {
-	for cron, want := range map[string]string{
-		"0 3 * * *":     "*-*-* 03:00:00",
-		"*/5 * * * *":   "*-*-* *:0/5:00",
-		"30 2 1 * *":    "*-*-01 02:30:00",
-		"0 9 * * 1-5":   "Mon..Fri *-*-* 09:00:00",
-		"0 0 * * 0":     "Sun *-*-* 00:00:00",
-		"15,45 8 * 6 *": "*-06-* 08:15,45:00",
-	} {
-		got, err := ansible.OnCalendar(cron)
-		if err != nil || got != want {
-			t.Errorf("%q: got %q, %v; want %q", cron, got, err, want)
-		}
-	}
-	for _, bad := range []string{"daily", "0 3 * *", "@ 3 * * *", "0 3 * * MON"} {
-		if _, err := ansible.OnCalendar(bad); err == nil {
-			t.Errorf("%q should be refused", bad)
-		}
-	}
-}
-
 // Every role file parses, every task's template exists, and every adapter's
 // role is shipped.
 func TestRolesAreComplete(t *testing.T) {

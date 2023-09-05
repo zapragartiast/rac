@@ -18,8 +18,9 @@ MVP towards v0.3. Implemented:
   locked backend is an error, never a silent fallback.
 - `rcp lock update` re-selects adapters and re-pins versions, keeping the
   backend choice.
-- `rcp doctor [recipe.rcp]` shows detected backends and checks them against
-  the lock.
+- `rcp doctor [recipe.rcp]` shows detected backends and applies the rules of
+  `rcp lock` to each phase, so the two agree about backends. It writes nothing,
+  and it checks backends only.
 - `rcp plan [recipe.rcp] [-out plan.json]` resolves and locks the Recipe,
   diffs it against the last applied state in `.rac/state.db`, classifies every
   change (no-op, in-place, restart, replace, migrate, forbidden) and orders the
@@ -88,8 +89,44 @@ make build
 ./bin/rcp validate examples/webapp-production.rcp
 ```
 
-Exit codes: `0` valid, `1` the Recipe has errors, an evaluation failed, or drift
-was found, `2` wrong invocation or a run that could not finish.
+Exit codes: `0` valid, `1` the Recipe or the lock has errors, `doctor` found a
+phase with no usable backend, an evaluation failed, or drift was found, `2` wrong
+invocation or a run that could not finish.
+
+## What a Recipe may hold
+
+A Recipe can come from someone else, and running it must not run their code on
+your machine. `rcp validate` therefore refuses, before anything is created:
+
+- **Computation.** A value is a literal, a reference such as
+  `datastore.redis.url`, `secret("<path>")`, or a string that interpolates
+  those. Parentheses, operators, conditionals, `for` and splats are errors.
+- **Literal secrets.** An environment name that looks sensitive (`DB_PASSWORD`,
+  `SESSION_KEY`, `JWT`, `SENTRY_DSN`, and so on) cannot hold a literal string or
+  number, and no URL can hold a password, or a token in an HTTP URL.
+- **Unsafe names and sources.** `repository` is `https://`, `ssh://` or
+  `user@host:path`, with no credentials; plain `http://` and local paths are
+  refused. `ref`, `image`, the server's `type` and `image`, and every label have
+  a fixed shape. An application label is at most 28 characters and cannot be a
+  name PostgreSQL reserves. A Recipe name is at most 59.
+- **What would fail after the server exists.** An impossible cron expression, a
+  line break in an environment value, more than 256 replicas, an empty command,
+  or an http check with no proxy and no web port.
+- **Oversized input.** A file is at most 1 MiB, with lines of at most 16 KiB and
+  at most 32 levels of nesting. The same limits apply to `recipe.lock`.
+
+A `recipe.lock` can come from someone else too. It holds plain strings only, with
+no expressions or control characters, and one known backend for each phase. Its
+`constraint` is a record, not an input, so a lock cannot widen the versions this
+`rcp` accepts.
+
+`command`, `commands` and `environment` values stay free text. They run on the
+server, as the application, which is what a Recipe is for.
+
+Each place a value is used is protected as well, because a plan or the state can
+be edited after validation. Values reach Ansible tagged `!unsafe`, so Jinja in
+them stays text. OpenTofu rendering refuses `${` and `%{`. Shell commands on the
+host quote every name.
 
 ## Layout
 
@@ -97,11 +134,12 @@ was found, `2` wrong invocation or a run that could not finish.
 |---|---|
 | `cmd/rcp` | CLI entry point |
 | `internal/cli` | Command tree (cobra) |
+| `internal/source` | Size, line and nesting limits applied before a Recipe or a lock is parsed |
 | `recipe` | Schema, parser and validation; importable by Radiant Stack |
 | `recipe/support.go` | Everything specific to the v0.3 scope |
 | `adapter` | Adapter manifests and the compiled-in v0.3 registry |
 | `backend` | Backend specs and detection (tofu, terraform, ansible-playbook) |
-| `lock` | Reading and canonically writing the lock file |
+| `lock` | Reading and canonically writing the lock file; refuses anything `rcp` would not write |
 | `resolve` | Capability → adapter → backend resolution |
 | `model` | Desired model: the Recipe and its resolution as resources |
 | `plan` | Diff, change classes and gates, phases, plan file |

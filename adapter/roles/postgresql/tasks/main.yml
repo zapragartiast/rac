@@ -34,9 +34,9 @@
   ansible.builtin.command:
     cmd: runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres
     stdin: |
-      SELECT 'CREATE ROLE {{ pg_user }} LOGIN'
+      SELECT 'CREATE ROLE "{{ pg_user }}" LOGIN'
        WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '{{ pg_user }}') \gexec
-      ALTER ROLE {{ pg_user }} PASSWORD '{{ rac_secrets.postgresql_password | replace("'", "''") }}';
+      ALTER ROLE "{{ pg_user }}" PASSWORD '{{ rac_secrets.postgresql_password | replace("'", "''") }}';
   changed_when: false
   no_log: true
 
@@ -44,13 +44,13 @@
   ansible.builtin.command:
     cmd: runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d postgres
     stdin: |
-      SELECT 'CREATE DATABASE {{ pg_database }} OWNER {{ pg_user }}'
+      SELECT 'CREATE DATABASE "{{ pg_database }}" OWNER "{{ pg_user }}"'
        WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ pg_database }}') \gexec
   changed_when: false
 
 - name: Enable extensions
   ansible.builtin.command:
-    cmd: "runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d {{ pg_database }}"
+    argv: [runuser, -u, postgres, --, psql, -X, -q, -v, ON_ERROR_STOP=1, -d, "{{ pg_database }}"]
     stdin: "CREATE EXTENSION IF NOT EXISTS {{ item }};"
   loop: "{{ pg_extensions }}"
   changed_when: false

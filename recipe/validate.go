@@ -2,6 +2,7 @@ package recipe
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,15 +12,47 @@ import (
 )
 
 var (
-	nameRe     = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	// A Recipe name becomes "rac-<name>" on every provider, and the strictest of
+	// them, Google Cloud, allows 63 characters ending in a letter or digit.
+	nameRe     = regexp.MustCompile(`^[a-z]([a-z0-9-]{0,57}[a-z0-9])?$`)
 	labelRe    = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 	semverRe   = regexp.MustCompile(`^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
 	hostnameRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 	sizeRe     = regexp.MustCompile(`^\d+cpu-\d+gb$`)
 	toolRe     = regexp.MustCompile(`^[a-z][a-z0-9_-]*@[0-9][0-9A-Za-z.+-]*$`)
-	pathRe     = regexp.MustCompile(`^/[^\s]*$`)
-	locationRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	pathRe     = regexp.MustCompile(`^/[\x21-\x7e]*$`)
+	// Providers differ in case: Hetzner uses "nbg1", Contabo "SIN", UpCloud
+	// "de-fra1" and Google Cloud "europe-west3-a".
+	locationRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+	serverTypeRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	osImageRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
+	// Git runs a program for some URLs (ext::) and takes an argument that starts
+	// with '-' as an option, including for a host (ssh://-oProxyCommand=...). So
+	// only the shapes below pass, and no shape holds a password or a token.
+	repositoryHTTPSRe = regexp.MustCompile(`^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?(/[A-Za-z0-9._~+-]+)+/?$`)
+	repositorySSHRe   = regexp.MustCompile(`^ssh://([A-Za-z0-9][A-Za-z0-9._-]*@)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?(/[A-Za-z0-9._~+-]+)+/?$`)
+	repositorySCPRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?:[A-Za-z0-9._~/+][A-Za-z0-9._~/+-]*$`)
+	gitRefRe          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
+	// imageRe follows the reference grammar of container registries.
+	imageRe = regexp.MustCompile(`^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[a-f0-9]{64})?$`)
 )
+
+const (
+	// maxAppName keeps the system user "rac-<name>" within Linux's 32 characters.
+	maxAppName = 28
+	// maxProcessName keeps a systemd unit name well within its 255 characters.
+	maxProcessName = 64
+	// maxReplicas is more than a server can run; a larger number is a mistake.
+	maxReplicas = 256
+	// maxHostname is the longest name DNS can hold.
+	maxHostname = 253
+)
+
+// reservedAppNames cannot become a PostgreSQL role and database, which is what
+// an application label turns into, along with anything starting with pg_.
+var reservedAppNames = map[string]bool{
+	"postgres": true, "template0": true, "template1": true, "public": true, "none": true,
+}
 
 // floatingVersions are rejected everywhere a version is expected: the exact
 // version must come from the lock, never from whatever is newest today.
@@ -42,7 +75,7 @@ func Validate(r *Recipe) hcl.Diagnostics {
 
 	if !nameRe.MatchString(r.Name) {
 		diags = append(diags, errorAt(r.NameRange, "Invalid Recipe name",
-			"%q must be lowercase letters, digits and '-', starting with a letter.", r.Name))
+			"%q must be at most 59 lowercase letters, digits and '-', starting with a letter and ending with a letter or digit.", r.Name))
 	}
 	if !semverRe.MatchString(r.Version) {
 		diags = append(diags, errorAt(r.VersionRange, "Invalid Recipe version",
@@ -91,11 +124,23 @@ func validateShape(r *Recipe) hcl.Diagnostics {
 				"A proxy forwards requests to the application's web process, so the application needs a process \"web\" with a port."))
 		}
 	}
+	if r.Evaluate != nil && len(r.Evaluate.HTTP) > 0 && r.Proxy == nil {
+		// Without a proxy, a check asks the web process from the host. With no
+		// port to ask, it could only fail after everything was deployed.
+		var web *Process
+		if r.Application != nil {
+			web = findProcess(r.Application, "web")
+		}
+		if web == nil || web.Port == nil {
+			diags = append(diags, errorAt(r.Evaluate.HTTP[0].DefRange, "Nothing to request",
+				"An http check goes through the proxy or to the web process, so this Recipe needs a proxy block or a process \"web\" with a port."))
+		}
+	}
 	return diags
 }
 
 func validateDomain(d *Domain) hcl.Diagnostics {
-	if !hostnameRe.MatchString(d.Hostname) {
+	if !hostnameRe.MatchString(d.Hostname) || len(d.Hostname) > maxHostname {
 		return hcl.Diagnostics{errorAt(d.HostnameRange, "Invalid hostname",
 			"%q is not a fully qualified lowercase hostname, such as \"app.example.com\".", d.Hostname)}
 	}
@@ -122,9 +167,17 @@ func validateServer(s *Server) hcl.Diagnostics {
 		diags = append(diags, errorAt(s.SizeRange, "Invalid server size",
 			"%q is not an abstract size. Use \"<n>cpu-<n>gb\", such as \"4cpu-8gb\", or set a provider-specific type.", s.Size))
 	}
+	if s.Type != "" && !serverTypeRe.MatchString(s.Type) {
+		diags = append(diags, errorAt(s.TypeRange, "Invalid server type",
+			"%q is not a provider instance type, such as \"cx22\" or \"t3.medium\".", s.Type))
+	}
 	if s.Location != "" && !locationRe.MatchString(s.Location) {
 		diags = append(diags, errorAt(s.LocationRange, "Invalid location",
 			"%q is not a location name, such as \"nbg1\".", s.Location))
+	}
+	if s.Image != "" && !osImageRe.MatchString(s.Image) {
+		diags = append(diags, errorAt(s.ImageRange, "Invalid server image",
+			"%q is not a provider image ID.", s.Image))
 	}
 	diags = append(diags, checkVersion(s.OS.Version, s.OS.VersionRange, "os version")...)
 	return diags
@@ -191,7 +244,7 @@ func validateDatastores(ds []*Datastore) hcl.Diagnostics {
 }
 
 func validateApplication(a *Application, r *Recipe) hcl.Diagnostics {
-	var diags hcl.Diagnostics
+	diags := validateAppName(a)
 
 	switch {
 	case a.Repository != "" && a.Image != "":
@@ -206,6 +259,15 @@ func validateApplication(a *Application, r *Recipe) hcl.Diagnostics {
 	}
 	if a.Ref != "" && a.Repository == "" {
 		diags = append(diags, errorAt(a.RefRange, "Unexpected ref", "ref applies only together with repository."))
+	}
+	if a.Repository != "" && !validRepository(a.Repository) {
+		// The value stays out of the message: it may hold a token.
+		diags = append(diags, errorAt(a.RepositoryRange, "Invalid repository",
+			"Use https://host/path, ssh://host/path or user@host:path, with no password or token. Fetch a private repository over SSH."))
+	}
+	if a.Ref != "" && (!gitRefRe.MatchString(a.Ref) || strings.Contains(a.Ref, "..")) {
+		diags = append(diags, errorAt(a.RefRange, "Invalid ref",
+			"%q is not a branch, tag or commit. It starts with a letter or digit and holds letters, digits, '.', '_', '/' and '-'.", a.Ref))
 	}
 
 	if a.Image != "" {
@@ -230,6 +292,12 @@ func validateApplication(a *Application, r *Recipe) hcl.Diagnostics {
 		diags = append(diags, errorAt(a.Build.ToolchainRange, "Invalid toolchain",
 			"%q is not a toolchain. Use \"<name>@<version>\", such as \"go@1.25\".", a.Build.Toolchain))
 	}
+	if a.Build != nil && hasEmptyCommand(a.Build.Commands) {
+		diags = append(diags, errorAt(a.Build.DefRange, "Empty command", "build has an empty command."))
+	}
+	if a.Release != nil && hasEmptyCommand(a.Release.Commands) {
+		diags = append(diags, errorAt(a.Release.DefRange, "Empty command", "release has an empty command."))
+	}
 
 	if len(a.Processes) == 0 && a.Cuisine == "" {
 		diags = append(diags, errorAt(a.DefRange, "No processes",
@@ -241,13 +309,36 @@ func validateApplication(a *Application, r *Recipe) hcl.Diagnostics {
 	return diags
 }
 
+// validateAppName guards a label that becomes a directory, a system user, a
+// systemd unit, a PostgreSQL role and a database.
+func validateAppName(a *Application) hcl.Diagnostics {
+	if !labelRe.MatchString(a.Name) || len(a.Name) > maxAppName {
+		return hcl.Diagnostics{errorAt(a.NameRange, "Invalid application name",
+			"%q must be at most %d lowercase letters, digits, '_' and '-', starting with a letter.", a.Name, maxAppName)}
+	}
+	sql := strings.ReplaceAll(a.Name, "-", "_")
+	if reservedAppNames[sql] || strings.HasPrefix(sql, "pg_") {
+		return hcl.Diagnostics{errorAt(a.NameRange, "Reserved application name",
+			"%q cannot name a PostgreSQL role and database. Choose another name.", a.Name)}
+	}
+	return nil
+}
+
+func validRepository(s string) bool {
+	return repositoryHTTPSRe.MatchString(s) || repositorySSHRe.MatchString(s) || repositorySCPRe.MatchString(s)
+}
+
+func hasEmptyCommand(commands []string) bool {
+	return slices.ContainsFunc(commands, func(c string) bool { return strings.TrimSpace(c) == "" })
+}
+
 func validateProcesses(ps []Process) hcl.Diagnostics {
 	var diags hcl.Diagnostics
 	seen := map[string]bool{}
 	for _, p := range ps {
-		if !labelRe.MatchString(p.Name) {
+		if !labelRe.MatchString(p.Name) || len(p.Name) > maxProcessName {
 			diags = append(diags, errorAt(p.NameRange, "Invalid process name",
-				"%q must be lowercase letters, digits, '_' and '-', starting with a letter.", p.Name))
+				"%q must be at most %d lowercase letters, digits, '_' and '-', starting with a letter.", p.Name, maxProcessName))
 		}
 		if seen[p.Name] {
 			diags = append(diags, errorAt(p.NameRange, "Duplicate process", "process %q is declared more than once.", p.Name))
@@ -259,8 +350,8 @@ func validateProcesses(ps []Process) hcl.Diagnostics {
 		if p.Port != nil && (*p.Port < 1 || *p.Port > 65535) {
 			diags = append(diags, errorAt(p.PortRange, "Invalid port", "%d is not a TCP port.", *p.Port))
 		}
-		if p.Replicas != nil && *p.Replicas < 1 {
-			diags = append(diags, errorAt(p.ReplicasRange, "Invalid replicas", "replicas must be at least 1."))
+		if p.Replicas != nil && (*p.Replicas < 1 || *p.Replicas > maxReplicas) {
+			diags = append(diags, errorAt(p.ReplicasRange, "Invalid replicas", "replicas must be between 1 and %d.", maxReplicas))
 		}
 		if p.Port != nil && p.Replicas != nil && *p.Replicas > 1 {
 			diags = append(diags, errorAt(p.ReplicasRange, "Replicas share a port",
@@ -274,9 +365,9 @@ func validateSchedules(ss []Schedule) hcl.Diagnostics {
 	var diags hcl.Diagnostics
 	seen := map[string]bool{}
 	for _, s := range ss {
-		if !labelRe.MatchString(s.Name) {
+		if !labelRe.MatchString(s.Name) || len(s.Name) > maxProcessName {
 			diags = append(diags, errorAt(s.NameRange, "Invalid schedule name",
-				"%q must be lowercase letters, digits, '_' and '-', starting with a letter.", s.Name))
+				"%q must be at most %d lowercase letters, digits, '_' and '-', starting with a letter.", s.Name, maxProcessName))
 		}
 		if seen[s.Name] {
 			diags = append(diags, errorAt(s.NameRange, "Duplicate schedule", "schedule %q is declared more than once.", s.Name))
@@ -285,9 +376,8 @@ func validateSchedules(ss []Schedule) hcl.Diagnostics {
 		if strings.TrimSpace(s.Command) == "" {
 			diags = append(diags, errorAt(s.DefRange, "Empty command", "schedule %q needs a command.", s.Name))
 		}
-		if len(strings.Fields(s.Cron)) != 5 {
-			diags = append(diags, errorAt(s.CronRange, "Invalid cron expression",
-				"%q must have five fields: minute, hour, day of month, month and day of week.", s.Cron))
+		if _, err := OnCalendar(s.Cron); err != nil {
+			diags = append(diags, errorAt(s.CronRange, "Invalid cron expression", "%s.", err))
 		}
 	}
 	return diags
@@ -297,6 +387,10 @@ func validateEvaluate(e *Evaluate) hcl.Diagnostics {
 	var diags hcl.Diagnostics
 	seen := map[string]bool{}
 	for _, c := range e.HTTP {
+		if !labelRe.MatchString(c.Name) || len(c.Name) > maxProcessName {
+			diags = append(diags, errorAt(c.NameRange, "Invalid check name",
+				"%q must be at most %d lowercase letters, digits, '_' and '-', starting with a letter.", c.Name, maxProcessName))
+		}
 		if seen[c.Name] {
 			diags = append(diags, errorAt(c.NameRange, "Duplicate check", "http check %q is declared more than once.", c.Name))
 		}
@@ -342,8 +436,12 @@ func checkVersion(v string, rng hcl.Range, what string) hcl.Diagnostics {
 	return nil
 }
 
-// checkImage requires a pinned tag or digest.
+// checkImage requires a well-formed reference with a pinned tag or digest.
 func checkImage(img string, rng hcl.Range) hcl.Diagnostics {
+	if !imageRe.MatchString(img) {
+		return hcl.Diagnostics{errorAt(rng, "Invalid image",
+			"%q is not an image reference, such as \"registry.example.com/company/app:1.4.2\".", img)}
+	}
 	if strings.Contains(img, "@sha256:") {
 		return nil
 	}

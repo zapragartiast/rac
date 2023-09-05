@@ -11,6 +11,7 @@ import (
 
 	"radiant/rac/adapter"
 	"radiant/rac/backend"
+	"radiant/rac/internal/source"
 	"radiant/rac/lock"
 	"radiant/rac/recipe"
 	"radiant/rac/resolve"
@@ -143,6 +144,16 @@ func runLock(cmd *cobra.Command, path string, f lockFlags, update bool) error {
 func report(w io.Writer, files map[string]*hcl.File, diags hcl.Diagnostics, color bool) error {
 	if err := writeDiagnostics(w, files, diags, color); err != nil {
 		return err
+	}
+	return diagnosedError(diags)
+}
+
+// diagnosedError is the error for diagnostics that have been printed. It decides
+// the exit code: a file that could not be read is a different failure from a
+// file that was read and is wrong.
+func diagnosedError(diags hcl.Diagnostics) error {
+	if source.IsUnreadable(diags) {
+		return errUnreadable
 	}
 	return errInvalid
 }

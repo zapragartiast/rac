@@ -8,33 +8,33 @@
       {
         "role": "app",
         "vars": {
-          "rac_app": "app",
-          "rac_app_mode": "container",
+          "rac_app": !unsafe "app",
+          "rac_app_mode": !unsafe "container",
           "rac_build_commands": [],
           "rac_env_names": [
-            "DATABASE_URL",
-            "REDIS_URL"
+            !unsafe "DATABASE_URL",
+            !unsafe "REDIS_URL"
           ],
-          "rac_image": "registry.example.com/company/app:1.4.2",
+          "rac_image": !unsafe "registry.example.com/company/app:1.4.2",
           "rac_processes": [
             {
-              "command": "app serve",
-              "name": "web",
+              "command": !unsafe "app serve",
+              "name": !unsafe "web",
               "port": 8080,
               "replicas": 1
             },
             {
-              "command": "app work",
-              "name": "worker",
+              "command": !unsafe "app work",
+              "name": !unsafe "worker",
               "replicas": 2
             }
           ],
-          "rac_ref": "",
+          "rac_ref": !unsafe "",
           "rac_release_commands": [
-            "app migrate"
+            !unsafe "app migrate"
           ],
-          "rac_repository": "",
-          "rac_root": "/opt/rac/app",
+          "rac_repository": !unsafe "",
+          "rac_root": !unsafe "/opt/rac/app",
           "rac_schedules": []
         }
       }
