@@ -6,13 +6,10 @@ import (
 	"github.com/hashicorp/hcl/v2"
 )
 
-// SupportedRelease is the RaC release whose scope checkSupport enforces.
-const SupportedRelease = "v0.3"
-
-// supportedRuntimes are the runtimes the v0.3 MVP proves the role model with.
+// supportedRuntimes are the runtimes this release proves the role model with.
 var supportedRuntimes = map[string]bool{"node": true, "container": true}
 
-// checkSupport reports valid Recipe language that RaC v0.3 cannot realise.
+// checkSupport reports valid Recipe language that this release cannot realise.
 // Everything release-specific lives here, so widening the scope in a later
 // release is a change to this file only.
 func checkSupport(r *Recipe) hcl.Diagnostics {
@@ -40,11 +37,11 @@ func checkSupport(r *Recipe) hcl.Diagnostics {
 	if r.Runtime != nil && !supportedRuntimes[r.Runtime.Label] &&
 		(versionedRuntimes[r.Runtime.Label] || unversioned[r.Runtime.Label]) {
 		diags = append(diags, unsupportedAt(r.Runtime.LabelRange,
-			fmt.Sprintf("runtime %q (v0.3 supports node and container)", r.Runtime.Label)))
+			fmt.Sprintf("runtime %q (this release supports node and container)", r.Runtime.Label)))
 	}
 	if r.Reconcile != nil && r.Reconcile.Mode != "report" && reconcileModes[r.Reconcile.Mode] {
 		diags = append(diags, unsupportedAt(r.Reconcile.ModeRange,
-			fmt.Sprintf("reconcile mode %q (v0.3 supports report only)", r.Reconcile.Mode)))
+			fmt.Sprintf("reconcile mode %q (this release supports report only)", r.Reconcile.Mode)))
 	}
 	return diags
 }

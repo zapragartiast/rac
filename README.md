@@ -1,166 +1,304 @@
-# RaC — Recipe as Code
+# RaC: Recipe as Code
 
-RaC turns an application's operational contract, the Recipe (`.rcp`), into a
-running, verified environment by driving tools teams already use: OpenTofu or
-Terraform, and Ansible. It is the engine underneath Radiant Stack.
+Describe an application's environment in one file. `rcp` provisions it, deploys the app and checks that it actually works, by driving the tools you already use: OpenTofu or Terraform, and Ansible.
 
-Design: *Recipe as Code (RaC): Concept & Architecture* v0.2 (Claude Docs).
+> [!WARNING]
+> **This is `1.0.0-alpha`.** `rcp deploy` has run end to end only against stand-in tools, never against a real cloud provider. The Recipe language, the lock and the plan file can still change. Try it on something you can afford to lose. See [Status](#status) for what is proven and what is not.
+
+## Why
+
+Deploying one web app usually touches a Terraform module, a playbook, a CI pipeline, a monitoring tool and a wiki page. Each one is right on its own, but they share no model. So the server IP gets copied into an inventory by hand, success means exit code 0, and a hand-edited NGINX config goes unnoticed until something breaks.
+
+Kubernetes solved this with controllers. Plain VMs, where plenty of web apps still run, have nothing like them.
+
+A Recipe is the contract that is missing: what an application needs, how its parts relate, and what healthy means. `rcp` works out how to satisfy it, hands the real work to OpenTofu and Ansible, passes outputs between them, and judges the result against the Recipe.
+
+RaC fits when your workloads run on VMs, your stack is mainstream (web processes, workers, a relational database, a cache), and your team already trusts OpenTofu and Ansible. It does not replace those tools, and it is not a general-purpose infrastructure language.
+
+## A Recipe
+
+```hcl
+recipe "webapp" {
+  version = "1.0.0"
+
+  domain {
+    hostname = "app.example.com"
+    provider = "cloudflare"
+    tls      = true
+  }
+
+  server {
+    provider = "digitalocean"
+    size     = "4cpu-8gb"
+    location = "sgp1"
+
+    os {
+      name    = "ubuntu"
+      version = "24.04"
+    }
+  }
+
+  proxy "nginx" {
+    source = "distro"
+  }
+
+  runtime "node" {
+    version = "22"
+  }
+
+  datastore "postgresql" {
+    version     = "18"
+    role        = "primary"
+    credentials = secret("production/app/postgres")
+  }
+
+  application "app" {
+    repository = "git@example.com:company/app.git"
+    ref        = "main"
+
+    build {
+      commands = ["npm ci", "npm run build"]
+    }
+
+    process "web" {
+      command = "node dist/server.js"
+      port    = 3000
+    }
+
+    environment = {
+      NODE_ENV     = "production"
+      DATABASE_URL = datastore.postgresql.url
+    }
+  }
+
+  evaluate {
+    http "health" {
+      path   = "/health"
+      expect = 200
+    }
+  }
+}
+```
+
+That is the whole contract. You write no inventory, no NGINX config and no systemd unit. `datastore.postgresql.url` is filled in at deploy time, and `secret()` reads its value from the environment, so it never enters the file.
+
+The ingredients (`domain`, `server`, `proxy`, `runtime`, `datastore`) say what the application needs, and `evaluate` adds to the checks `rcp` derives by itself. Complete examples are in [`examples/`](examples), including [the same app shipped as a container image](examples/webapp-container.rcp).
+
+## Getting started
+
+### Build
+
+There are no binary releases yet. You need Go 1.26 or later and GNU make.
+
+```bash
+git clone https://github.com/zapragartiast/rac.git
+cd rac
+make build
+./bin/rcp --version
+```
+
+### Try it without a cloud account
+
+```bash
+mkdir demo && cd demo
+cp ../examples/webapp-production.rcp recipe.rcp
+
+../bin/rcp validate
+../bin/rcp doctor
+../bin/rcp plan -out plan.json
+```
+
+`validate` needs nothing else and makes no network calls. `doctor` and `plan` need OpenTofu 1.8 or later, or Terraform 1.5 or later, and Ansible 2.16 or later. `plan` changes no infrastructure. It pins your tools in `recipe.lock` and shows what a deploy would do:
+
+```text
+Recipe       webapp-production@1.0.0
+Lock         recipe.lock created
+Backends     opentofu 1.13.8, ansible 2.21.5
+Compared to  nothing deployed yet
+
+Phase 1  Infrastructure  (opentofu)
+  + server  hetzner-server  create  in-place
+  + domain  cloudflare-dns  create  in-place
+
+Phase 2  Wait for host  (rac)
+
+Phase 3  Host stack  (ansible)
+  + proxy.nginx           nginx-ubuntu     create  in-place
+  + runtime.node          node-ubuntu      create  in-place
+  + datastore.postgresql  postgresql-pgdg  create  in-place
+  + datastore.redis       redis-ubuntu     create  in-place
+
+Phase 4  TLS  (ansible)
+  + tls  certbot-cloudflare  create  in-place
+
+Phase 5  Application  (ansible)
+  + app                   app-systemd  create  in-place
+  + app.process.web       app-systemd  create  in-place
+  + app.process.worker    app-systemd  create  in-place
+  + app.schedule.cleanup  app-systemd  create  in-place
+
+Phase 6  Evaluate  (rac)
+
+Changes  11 to create, 0 to update, 0 to replace, 0 to destroy, 0 unchanged
+Gate     every change runs without approval
+Plan     saved to plan.json
+```
+
+### Deploy
+
+> [!CAUTION]
+> This creates real resources that your provider bills you for.
+
+You need a domain managed by Cloudflare, a Cloudflare API token that can edit its DNS, and a token for your server provider. Set `hostname` and `repository` in the Recipe to your own, then:
+
+```bash
+export HCLOUD_TOKEN="<your Hetzner token>"
+export CLOUDFLARE_API_TOKEN="<your Cloudflare token>"
+export RAC_SECRET_PRODUCTION_APP_POSTGRES="<the Postgres password>"
+
+../bin/rcp plan -out plan.json
+../bin/rcp deploy plan.json
+```
+
+`deploy` checks credentials and secrets before it creates anything. If one is missing, it stops here:
+
+```text
+Error: nothing was started:
+  CLOUDFLARE_API_TOKEN is not set; the provider needs it to authenticate
+  HCLOUD_TOKEN is not set; the provider needs it to authenticate
+  secret "production/app/postgres" is not available: set RAC_SECRET_PRODUCTION_APP_POSTGRES
+```
+
+Add `.rac/` to your `.gitignore` before you commit. It holds the state store and the deploy key, and `rcp` does not add it for you.
+
+The [user guide](docs/user-guide.md) walks through all of this, including the [credentials for each provider](docs/user-guide.md#choose-a-server-provider).
+
+## How it works
+
+```text
+recipe.rcp ──▶ rcp lock ──▶ recipe.lock ──▶ rcp plan ──▶ plan.json ──▶ rcp deploy ──▶ Receipt
+```
+
+| Command | What it does | Changes infrastructure |
+| --- | --- | --- |
+| `rcp validate` | Parses a Recipe and checks it against the schema and rules. No network | No |
+| `rcp doctor` | Shows the tools it found and applies the rules of `rcp lock` to each phase | No |
+| `rcp lock`, `rcp lock update` | Resolves what the Recipe needs and pins it in `recipe.lock` | No |
+| `rcp plan` | Diffs the Recipe against the last applied state and classifies every change | No |
+| `rcp deploy` | Runs a saved plan, phase by phase | **Yes** |
+| `rcp status` | Shows the lifecycle state, last Order, evaluation and drift report. No network | No |
+| `rcp evaluate` | Runs the checks once. Needs no provider credentials or secrets | No |
+| `rcp reconcile` | Reports drift, using a backend plan, check-mode playbooks and the checks | No |
+
+Exit codes are part of the contract. `0` means success. `1` means a file was read and is wrong, or a check found a problem. `2` means wrong usage, an unreadable file, or a run that could not finish.
+
+One run of a plan is an Order. It goes through six phases, and RaC delegates everything that creates or configures something:
+
+| Phase | Tool | Does |
+| --- | --- | --- |
+| 1. Infrastructure | OpenTofu or Terraform | Creates the server and DNS records |
+| 2. Wait for host | Built-in SSH | Waits for SSH and cloud-init, then pins the host key |
+| 3. Host stack | Ansible | Installs the proxy, the runtime and the datastores |
+| 4. TLS | Ansible (Certbot) | Issues the certificate |
+| 5. Application | Ansible | Clones, builds, runs release commands, installs processes and schedules |
+| 6. Evaluate | Built-in | Runs the derived and explicit checks |
+
+Exit code 0 from a tool is not success here. Only a passing evaluation records the deployment as applied and marks it `READY`. Anything else marks it `FAILED`. Either way, every run that started leaves a Receipt in `.rac/receipts/`.
+
+Every change in a plan has a class, and the class decides whether it may run:
+
+| Class | Example | Gate |
+| --- | --- | --- |
+| `no-op` | Nothing differs | Runs |
+| `in-place` | New certificate, changed schedule | Runs |
+| `restart` | Server resize, new application release | Runs |
+| `replace` | Hostname change | Needs `--approve-replace` |
+| `migrate` | Postgres major upgrade | Blocked |
+| `forbidden` | Removing a resource that holds data | Refused |
+
+## Safety
+
+- **What you review is what runs.** `deploy` takes only a saved plan. It makes the plan again from the Recipe, the lock and the applied state, and refuses a stale or edited file.
+- **No surprise deletes.** `rcp` reads OpenTofu's own plan before applying, and stops if it would delete or replace anything the RaC plan did not approve.
+- **A Recipe is untrusted input, and so is a lock.** A Recipe holds literals, references and `secret()` calls, not computation, so `rcp` running on someone else's Recipe does not run their code on your machine. Values are escaped where they reach Ansible, OpenTofu and shell commands. See [what a Recipe may hold](docs/user-guide.md#what-a-recipe-may-hold).
+- **Secrets are not stored.** Tokens and secrets come from the environment, and the Recipe, lock, plan, state and Receipts do not hold them. Ansible reads them from a temporary `0600` file that is removed when the phase ends.
+- **A dedicated deploy key.** RaC creates its own ed25519 key and pins the host key on first contact. A changed host key stops the run.
+- **One run at a time.** Each deployment holds a lease while it runs.
+
+Three things you should know before you trust it:
+
+- `command`, `commands` and `environment` values are free text. They run on your server as the application, so deploying someone else's Recipe runs their commands there.
+- RaC logs in to the server as root over SSH, on every provider.
+- Your application's secrets reach the server, and so does the Cloudflare token, which stays in `/etc/rac/cloudflare.ini` because certificate renewal needs it. Rotate it when you retire the server.
+
+## What it supports
+
+| Area | Supported |
+| --- | --- |
+| Server providers | Hetzner, DigitalOcean, Linode (Akamai), Vultr, Google Cloud, AWS, Contabo, UpCloud, Exoscale |
+| DNS and TLS | Cloudflare, Certbot |
+| Host | One server, Ubuntu 24.04 |
+| Proxy | NGINX |
+| Runtimes | Node.js, containers (Docker) |
+| Datastores | PostgreSQL with pgvector, Redis |
+| Tools driven | OpenTofu 1.8 or later, or Terraform 1.5 or later, and Ansible 2.16 or later |
 
 ## Status
 
-MVP towards v0.3. Implemented:
+**Tested:**
 
-- `rcp validate [recipe.rcp]` parses a Recipe (HCL) and validates it against
-  the schema. It makes no network calls.
-- `rcp lock [recipe.rcp]` maps each block to a capability, picks an adapter
-  and a backend, and pins them in the lock next to the Recipe
-  (`recipe.rcp` → `recipe.lock`). An existing lock is honoured; a missing
-  locked backend is an error, never a silent fallback.
-- `rcp lock update` re-selects adapters and re-pins versions, keeping the
-  backend choice.
-- `rcp doctor [recipe.rcp]` shows detected backends and applies the rules of
-  `rcp lock` to each phase, so the two agree about backends. It writes nothing,
-  and it checks backends only.
-- `rcp plan [recipe.rcp] [-out plan.json]` resolves and locks the Recipe,
-  diffs it against the last applied state in `.rac/state.db`, classifies every
-  change (no-op, in-place, restart, replace, migrate, forbidden) and orders the
-  work into phases. It changes no infrastructure and never writes state.
-- `rcp deploy plan.json [--recipe recipe.rcp] [--approve-replace]` runs a
-  saved plan through Infrastructure, Wait for host, Host stack, TLS, Application
-  and Evaluate. Only a passing evaluation records the deployment as applied and
-  marks it READY; a failure marks it FAILED. Every run that started leaves a
-  receipt in `.rac/receipts/` and in the state store. It refuses a stale or edited plan and ungated
-  changes, checks credentials and secrets before creating anything, holds a
-  per-deployment lease, stops if OpenTofu would delete anything the RaC plan
-  did not approve, and pins the host key on first contact.
-- `rcp status [name] [--recipe recipe.rcp]` shows the lifecycle state, the last
-  order, evaluation and drift report from the state store. No network.
-- `rcp evaluate [name] [--recipe recipe.rcp]` runs the derived and explicit
-  checks once. It only reads, and needs no provider credentials or secrets.
-- `rcp reconcile [name] [--recipe recipe.rcp]` reports drift using a backend
-  plan, check-mode playbooks and the checks. It repairs nothing: v0.3 has report
-  mode only. A Recipe following a branch reports drift when that branch moves.
+- The whole deploy flow, through all six phases, against stand-in tools.
+- Hostile Recipes and locks, including a fuzz target for the lock parser.
+- The Ansible output with a real `ansible-playbook`, for syntax, templates and escaping, with no remote host.
 
-Credentials come from `HCLOUD_TOKEN` and `CLOUDFLARE_API_TOKEN`; secrets come
-from `RAC_SECRET_*` variables named after their path, so
-`secret("production/app/postgres")` reads `RAC_SECRET_PRODUCTION_APP_POSTGRES`.
-None of them is stored by RaC, but the DNS token stays on the host in
-`/etc/rac/cloudflare.ini` because certificate renewal needs it.
+**Not proven yet:**
 
-## Server providers
+- No provider has created a real server, Hetzner included. Their schemas can be checked with `RAC_TOFU_VALIDATE=1`, but that is not the same thing.
+- The hardened Ansible roles have not run on a real Ubuntu host or against a real PostgreSQL.
+- The Ansible escaping is tested on ansible-core 2.21.5, while the minimum allowed is 2.16.
 
-Set `provider` in the `server` block. `location` is required everywhere except
-Hetzner. The abstract sizes `2cpu-4gb` and `4cpu-8gb` map to a checked type where
-the table says so; otherwise set `type`.
+**Not built yet:**
 
-| `provider` | `location` example | Sizes | Credentials |
-|---|---|---|---|
-| `hetzner` | `nbg1` | yes | `HCLOUD_TOKEN` |
-| `digitalocean` | `sgp1` | yes | `DIGITALOCEAN_TOKEN` |
-| `linode` (Akamai) | `ap-south` | yes | `LINODE_TOKEN` |
-| `vultr` | `sgp` | yes | `VULTR_API_KEY` |
-| `gcp` | `asia-southeast1-b` (zone) | yes | `GOOGLE_PROJECT`, plus the provider's usual credentials |
-| `aws` | `ap-southeast-1` | yes | The provider's usual credentials |
-| `contabo` | `SIN` | `type` required, plus `image` | `CNTB_OAUTH2_CLIENT_ID`, `_CLIENT_SECRET`, `_USER`, `_PASS` |
-| `upcloud` | `sg-sin1` | yes | `UPCLOUD_TOKEN`, or `UPCLOUD_USERNAME` and `UPCLOUD_PASSWORD` |
-| `exoscale` | `ch-gva-2` | yes | `EXOSCALE_API_KEY`, `EXOSCALE_API_SECRET` |
+- `rcp migrate` and `--allow-destroy`. Changes of class `migrate` and `forbidden` cannot run, although their messages name these.
+- Drift repair and continuous reconciliation. `rcp reconcile` reports on demand and changes nothing.
+- Continuing a failed deploy where it stopped. A second run goes through every phase again and relies on OpenTofu and Ansible to converge.
+- Multiple servers, other operating systems and other DNS providers.
+- Secret stores. Vault, Infisical and SOPS are planned; only environment variables work today.
+- Shared state for teams. The state store is a local SQLite file.
+- Kubernetes placement, Platform Recipes and Cuisines. `validate` recognises these and refuses them with `Not supported in this release`.
 
-**None of these has created a real server yet.** The adapters follow each
-provider's documentation; `RAC_TOFU_VALIDATE=1 go test ./backend/tofu -run
-Validate` checks them against the real provider schemas (it downloads every
-provider).
+**Rough edges:**
 
-Differences worth knowing:
+- Some provider rules, such as a size with no mapping, are checked only when `deploy` starts. `validate` and `plan` accept them, but nothing is created when they fail.
+- Port clashes pass `validate`, such as `port = 80` with a proxy.
 
-- RaC works as root over SSH everywhere. On AWS, Google Cloud, Exoscale and
-  UpCloud a cloud-init config allows root login with the deploy key only.
-- AWS, Google Cloud and Exoscale deny traffic by default, so RaC opens
-  ports 22, 80 and 443 to the world, and nothing else. A process without a proxy
-  is not reachable from outside there.
-- AWS and Google Cloud use the default network and reserve a static address.
-- **Contabo** sells monthly contracts: `period` is one month, and removing the
-  server cancels the contract rather than stopping a meter. Find `image` with
-  `cntb get images`.
+The full list is under [Known gaps](docs/technical-documentation.md#known-gaps).
 
-## Usage
+## Documentation
 
-```bash
-make build
-./bin/rcp validate examples/webapp-production.rcp
-```
-
-Exit codes: `0` valid, `1` the Recipe or the lock has errors, `doctor` found a
-phase with no usable backend, an evaluation failed, or drift was found, `2` wrong
-invocation or a run that could not finish.
-
-## What a Recipe may hold
-
-A Recipe can come from someone else, and running it must not run their code on
-your machine. `rcp validate` therefore refuses, before anything is created:
-
-- **Computation.** A value is a literal, a reference such as
-  `datastore.redis.url`, `secret("<path>")`, or a string that interpolates
-  those. Parentheses, operators, conditionals, `for` and splats are errors.
-- **Literal secrets.** An environment name that looks sensitive (`DB_PASSWORD`,
-  `SESSION_KEY`, `JWT`, `SENTRY_DSN`, and so on) cannot hold a literal string or
-  number, and no URL can hold a password, or a token in an HTTP URL.
-- **Unsafe names and sources.** `repository` is `https://`, `ssh://` or
-  `user@host:path`, with no credentials; plain `http://` and local paths are
-  refused. `ref`, `image`, the server's `type` and `image`, and every label have
-  a fixed shape. An application label is at most 28 characters and cannot be a
-  name PostgreSQL reserves. A Recipe name is at most 59.
-- **What would fail after the server exists.** An impossible cron expression, a
-  line break in an environment value, more than 256 replicas, an empty command,
-  or an http check with no proxy and no web port.
-- **Oversized input.** A file is at most 1 MiB, with lines of at most 16 KiB and
-  at most 32 levels of nesting. The same limits apply to `recipe.lock`.
-
-A `recipe.lock` can come from someone else too. It holds plain strings only, with
-no expressions or control characters, and one known backend for each phase. Its
-`constraint` is a record, not an input, so a lock cannot widen the versions this
-`rcp` accepts.
-
-`command`, `commands` and `environment` values stay free text. They run on the
-server, as the application, which is what a Recipe is for.
-
-Each place a value is used is protected as well, because a plan or the state can
-be edited after validation. Values reach Ansible tagged `!unsafe`, so Jinja in
-them stays text. OpenTofu rendering refuses `${` and `%{`. Shell commands on the
-host quote every name.
-
-## Layout
-
-| Path | Purpose |
-|---|---|
-| `cmd/rcp` | CLI entry point |
-| `internal/cli` | Command tree (cobra) |
-| `internal/source` | Size, line and nesting limits applied before a Recipe or a lock is parsed |
-| `recipe` | Schema, parser and validation; importable by Radiant Stack |
-| `recipe/support.go` | Everything specific to the v0.3 scope |
-| `adapter` | Adapter manifests and the compiled-in v0.3 registry |
-| `backend` | Backend specs and detection (tofu, terraform, ansible-playbook) |
-| `lock` | Reading and canonically writing the lock file; refuses anything `rcp` would not write |
-| `resolve` | Capability → adapter → backend resolution |
-| `model` | Desired model: the Recipe and its resolution as resources |
-| `plan` | Diff, change classes and gates, phases, plan file |
-| `plan/classify.go` | Change classification rules, readable as a table |
-| `state` | Orchestration state store (SQLite, pure Go): applied model, phase records, outputs, lease, orders, lifecycle, evaluation and drift history |
-| `backend/tofu` | OpenTofu adapters (servers in `servers.go`, Hetzner and Cloudflare in `adapters.go`), workspace rendering, runner, delete guardrail |
-| `backend/ansible` | Host workspace rendering, secrets for a phase, ansible-playbook runner |
-| `backend/sshhost` | Waiting for SSH and cloud-init, host key pinning, connections for checks |
-| `adapter/roles` | Ansible roles embedded in the binary; part of each adapter's checksum |
-| `secrets` | secret() resolution; environment variables for now |
-| `evaluate` | Derived and explicit checks; they only read |
-| `receipt` | The record of one Order, as JSON and for a terminal |
-| `deploy` | Approval gates (`ApprovedPlan`), stale-plan check, preflight, phase executor, drift report |
-| `internal/deploykey` | The dedicated ed25519 deploy key in `.rac/deploy_key` |
-| `recipe/testdata/invalid` | Invalid Recipes with golden diagnostics |
-| `examples` | Valid example Recipes, checked by tests and CI |
+- [User guide](docs/user-guide.md): write a Recipe, plan a change, deploy it and check it.
+- [Technical documentation](docs/technical-documentation.md): architecture, CLI reference, testing and known gaps.
+- [Changelog](CHANGELOG.md): what each version contains.
 
 ## Development
 
 ```bash
-make tools   # install pinned golangci-lint and nilaway
+make tools   # install the pinned golangci-lint and nilaway
 make check   # lint, nil analysis, tests with the race detector
 make golden  # rewrite golden files after an intended diagnostics change
 ```
+
+CI runs on every push to `main` and every pull request. It checks `go mod tidy -diff`, runs `make check`, and validates every file in `examples/`.
+
+Two checks run only when you ask for them:
+
+```bash
+RAC_TOFU_VALIDATE=1 go test ./backend/tofu -run Validate   # downloads every provider
+go test ./lock -run '^$' -fuzz=FuzzParse -fuzztime=60s
+```
+
+A Recipe flows through the packages in this order: `recipe` → `resolve` → `lock` → `model` → `plan` → `deploy`, which uses `backend/*` for changes, `evaluate` to judge the result, and `state` and `receipt` to record it. The [architecture section](docs/technical-documentation.md#architecture) covers each package.
+
+## License
+
+RaC is licensed under the [Apache License 2.0](LICENSE).

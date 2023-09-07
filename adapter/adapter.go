@@ -2,8 +2,7 @@
 // queries. An adapter translates one capability into a backend fragment and
 // carries the procedure knowledge; it never executes anything itself.
 //
-// In the v0.3 MVP adapters are compiled in. Only their manifests exist so far;
-// procedures and checks arrive with the executor and the evaluator.
+// Adapters are compiled in for now.
 package adapter
 
 import (

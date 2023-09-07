@@ -2,6 +2,8 @@
 
 RaC reads one Recipe file that describes your application. It then builds the server, DNS, certificate and app for you. You run a few `rcp` commands, and you review each step before anything changes.
 
+RaC is in alpha. `rcp deploy` has run end to end only against stand-in tools, never against a real provider, so try it on something you can afford to lose.
+
 ## Before you start
 
 You need:
@@ -152,7 +154,7 @@ Keep these points in mind:
 - A size such as `4cpu-8gb` is mapped to a provider server type only where the table in the code lists it. For any other size, set `type` to the provider's own type name, such as `s-4vcpu-8gb` on DigitalOcean.
 - Contabo sells monthly contracts. `period` is one month, and removing the server cancels the contract rather than stopping a meter. Find your `image` ID with `cntb get images`.
 - AWS, Google Cloud and Exoscale block all traffic by default. RaC opens ports 22, 80 and 443 to everyone and nothing else. An app port without a proxy in front of it is not reachable from outside.
-- The eight providers added in commit `f7bac64` have not created a real server yet. Check the first deploy on any of them closely.
+- No provider has created a real server yet, Hetzner included. Check your first deploy closely.
 
 Some provider rules, such as a size with no mapping or a missing Contabo image, are checked only when `deploy` starts the Infrastructure phase. `validate` and `plan` do not catch them. The troubleshooting table lists the messages.
 
@@ -261,12 +263,12 @@ export RAC_SECRET_PRODUCTION_APP_POSTGRES="<the Postgres password>"
 
 For another server provider, set the variables listed for it in Choose a server provider.
 
-Each `secret("<path>")` in a Recipe reads the variable named after its path. Capital letters and digits stay, lower-case letters become upper case, and every other character becomes `_`. So `secret("production/app/postgres")` reads `RAC_SECRET_PRODUCTION_APP_POSTGRES`. A secret value is held in memory only while the phase that needs it runs.
+Each `secret("<path>")` in a Recipe reads the variable named after its path. Capital letters and digits stay, lower-case letters become upper case, and every other character becomes `_`. So `secret("production/app/postgres")` reads `RAC_SECRET_PRODUCTION_APP_POSTGRES`. A secret value is used only while the phase that needs it runs. Ansible reads it from a temporary file that only you can read, and `rcp` removes that file when the phase ends.
 
 Two things to know:
 
 - The Cloudflare token is copied to `/etc/rac/cloudflare.ini` on the server, because certificate renewal needs it. Rotate the token if you retire the server.
-- The `.rac/` folder holds the state store, the deploy key and the rendered workspaces. It is already in `.gitignore`. Never commit `.rac/deploy_key`.
+- The `.rac/` folder holds the state store, the deploy key and the rendered workspaces. `rcp` does not add it to `.gitignore`, so add it yourself. Never commit `.rac/deploy_key`.
 
 ## Approvals and change classes
 
@@ -324,7 +326,7 @@ Every command exits with one of three codes, so scripts can tell the cases apart
 | `Conflicting backends in lock` | The lock pins two backends for one phase, usually after a merge | Keep the backend that created this deployment and delete the other block |
 | `Unknown backend in lock` or `Invalid constraint in lock` | A `backend` block in the lock is wrong | Correct the block, or delete the lock and run `rcp lock` |
 | `Backend version outside the lock` | An installed backend is outside the version range this `rcp` and its adapters accept | Install a matching version, or see the note below |
-| `Not supported in RaC v0.3` | The Recipe uses a block that belongs to a later release | Remove the block. The list is in the technical documentation, under Language and model |
+| `Not supported in this release` | The Recipe uses a block that belongs to a later release | Remove the block. The list is in the technical documentation, under Language and model |
 | A deploy ends in `FAILED` | A phase or a check failed | Run `rcp status`, then read the receipt in `.rac/receipts/` |
 
 `lock` and `plan` accept `--allow-backend-drift`, which accepts an installed backend that falls outside the locked version range. Use it only when you have checked that version yourself.

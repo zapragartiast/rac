@@ -7,7 +7,7 @@ import (
 	"radiant/rac/model"
 )
 
-// The rules below are the v0.3 adapters' knowledge of their own changes. They
+// The rules below are the adapters' knowledge of their own changes. They
 // live in one place so a reviewer can read them as a table; an attribute
 // without a rule is treated as Replace, the conservative choice.
 

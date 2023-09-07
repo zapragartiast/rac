@@ -52,7 +52,7 @@ func server(name, provider string, outputs ...string) Manifest {
 	}
 }
 
-// Builtin returns the adapters compiled into this release (the v0.3 scope).
+// Builtin returns the adapters compiled into this release.
 func Builtin() *Registry {
 	return NewRegistry(
 		Manifest{

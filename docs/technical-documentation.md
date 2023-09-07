@@ -24,8 +24,8 @@ RaC is one Go module (`radiant/rac`) with one CLI, `rcp`. Each package has one j
 | `cmd/rcp` | CLI entry point |
 | `internal/cli` | Command tree (cobra) and exit codes |
 | `internal/source` | Size, line and nesting limits applied before a Recipe or a lock is parsed |
-| `recipe` | Schema, HCL parser, validation, cron conversion (`recipe/cron.go`) and v0.3 scope checks (`recipe/support.go`) |
-| `adapter` | Adapter manifests and the compiled-in v0.3 registry |
+| `recipe` | Schema, HCL parser, validation, cron conversion (`recipe/cron.go`) and the checks for what this release supports (`recipe/support.go`) |
+| `adapter` | Adapter manifests and the compiled-in registry |
 | `resolve` | Capability → adapter → backend resolution |
 | `lock` | Reads and writes the lock file canonically |
 | `model` | Desired model: the Recipe as resources |
@@ -61,7 +61,7 @@ A Recipe is one HCL file with a single `recipe` block. Its blocks describe what 
 
 Values can refer to other resources, such as `datastore.postgresql.url`. `secret("production/app/postgres")` reads a credential at run time. The Recipe never stores the value.
 
-RaC v0.3 accepts only part of the language. Each of these is reported as unsupported, not as an unknown block:
+This release accepts only part of the language. Each of these is reported as unsupported, not as an unknown block:
 
 - `cluster`, `service`, `uses`, `output` and `observe` blocks
 - A Recipe without an `application` block (a Platform Recipe)
@@ -211,7 +211,7 @@ An adapter's checksum covers its role files. A change to a role changes the chec
 | `postgresql-pgdg` | Postgres datastore | Ansible, role `postgresql` | Supports extensions such as `pgvector` |
 | `redis-ubuntu` | Redis datastore | Ansible, role `redis` | Cache role |
 
-All v0.3 adapters target Ubuntu 24.04. Backend minimum versions are OpenTofu 1.8, Terraform 1.5 and Ansible 2.16. `rcp doctor` shows which backends are installed and whether each phase can use them.
+All adapters target Ubuntu 24.04. Backend minimum versions are OpenTofu 1.8, Terraform 1.5 and Ansible 2.16. `rcp doctor` shows which backends are installed and whether each phase can use them.
 
 `rcp doctor` calls `resolve.CheckBackends`, which runs the same selection code as `rcp lock`, so the two give the same answer about backends: a pinned backend must be installed in a version inside the computed range, it never falls back to another backend, and a phase with no pin needs one usable backend. Doctor detects each backend once and judges from that result. It checks backends only. Whether the lock still fits the Recipe and this `rcp`'s adapters is what `rcp lock` reports. Naming a Recipe that does not exist is an error, so a mistyped path in a pipeline cannot pass the weaker check meant for a machine with no lock.
 
@@ -257,7 +257,7 @@ Rules that differ by provider:
 - AWS and Google Cloud use the default network. AWS and Google Cloud reserve a static address (an Elastic IP and a static external address), so a resize keeps it.
 - Contabo sells monthly contracts. `period` is one month, and removing the server cancels the contract rather than stopping a meter. `image` is the ID of an Ubuntu image, listed with `cntb get images`.
 
-None of the eight adapters added in commit `f7bac64` has created a real server yet. Their provider schemas are checked by `TestProvidersValidate`, which is skipped unless `RAC_TOFU_VALIDATE=1` is set. With that variable set, the test downloads every provider.
+No adapter has created a real server yet, Hetzner included. The provider schemas are checked by `TestProvidersValidate`, which is skipped unless `RAC_TOFU_VALIDATE=1` is set. With that variable set, the test downloads every provider.
 
 ### Credentials
 
@@ -326,7 +326,7 @@ The module targets Go 1.26.0, as set in `go.mod`. The Makefile holds every routi
 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and on every pull request. It checks that `go mod tidy -diff` is clean, then runs lint, nil analysis, the race-enabled tests, and `rcp validate` on every file in `examples/`.
 
-At the time of writing, the test suite has 193 test functions across the packages, one of them a fuzz target. A local `go test ./...` run passed every package with a test file. The Ansible tests take about 30 seconds because they run `ansible-playbook`. The tests in `backend/ansible/real_test.go` and the real-playbook tests in `backend/ansible/unsafe_test.go` skip when `ansible-playbook` is not installed.
+At the time of writing, the test suite has 195 test functions across the packages, one of them a fuzz target. A local `go test ./...` run passed every package with a test file. The Ansible tests take about 30 seconds because they run `ansible-playbook`. The tests in `backend/ansible/real_test.go` and the real-playbook tests in `backend/ansible/unsafe_test.go` skip when `ansible-playbook` is not installed.
 
 Hostile input has its own tests. `recipe/hostile_test.go` holds the values a review found accepted, the legitimate values the rules must keep accepting, and 1 MiB files shaped to exhaust the stack or the CPU. A stack overflow there kills the test binary instead of failing one test. `TestRecipeValuesAreNeverTemplated` in `backend/ansible/unsafe_test.go` runs the real playbook and secrets file through Ansible and checks that a `lookup('pipe', ...)` value never runs. `TestTheAttackWorksWithoutTheTag` shows that the same value runs when it has no tag.
 
@@ -340,14 +340,16 @@ The server adapter tests in `backend/tofu/servers_test.go` render every provider
 
 Shared test helpers live in `internal/testkit`.
 
+The version lives in `Version` in `internal/cli/root.go`. A release changes it, adds a section to `CHANGELOG.md`, and tags the commit `v<version>`. `TestVersion` in `internal/cli/release_test.go` fails when the code, the changelog and the README disagree, and `TestRecipeInTheReadmeIsValid` validates the Recipe the README shows.
+
 ## Known gaps
 
 These points are open in the code as of 2026-11-07:
 
 - **`rcp migrate` does not exist.** Changes of class `migrate` are blocked, and the messages tell the user to run `rcp migrate`. No way to run them is implemented.
 - **`--allow-destroy` does not exist.** Changes of class `forbidden` are refused, and the message names this flag. No override is implemented.
-- **Reconcile reports only.** `reconcile` never repairs drift. The v0.3 scope accepts only `mode = "report"`.
-- **Server providers are unproven.** Nine providers have adapters: Hetzner, and the eight added in `f7bac64`. None of the eight has created a real server. See Server providers.
+- **Reconcile reports only.** `reconcile` never repairs drift. This release accepts only `mode = "report"`.
+- **Server providers are unproven.** Nine providers have adapters, and none has created a real server. `rcp deploy` has run end to end only against stand-in tools. See Server providers.
 - **Provider rules run at deploy time.** The size mapping, the `image` rule, the Google Cloud zone format and the Contabo image requirement are checked when the Infrastructure phase renders the workspace. `validate`, `lock` and `plan` accept Recipes that `deploy` then refuses. Verified by running `plan`: it succeeds for `size = "8cpu-16gb"` on `aws` and for a Google Cloud region in place of a zone. Rendering happens at the start of the Infrastructure phase, before OpenTofu runs, so a refused Recipe creates nothing.
 - **Port clashes pass `validate`.** `port = 80` with a proxy, or `port = 5432` with PostgreSQL, is accepted, although both would want the same port on the host. This has not been run on a real host.
 - **The hardened roles are unproven on a real host.** The `argv` calls, the image quoting and the quoted SQL identifiers have passed syntax checks only. They have not run on Ubuntu or against a real PostgreSQL.
@@ -358,4 +360,4 @@ These points are open in the code as of 2026-11-07:
 - **Narrow scope otherwise.** Cloudflare is the only DNS provider. nginx, Node, Docker, PostgreSQL and Redis are the only proxy, runtime and datastores. Everything runs on Ubuntu 24.04 only.
 - **Secrets come from environment variables only.** Vault, Infisical and SOPS are planned.
 - **Partial language.** Blocks listed under Language and model are reported as unsupported.
-- **Spec and scope differ.** The design document is *Recipe as Code (RaC): Concept & Architecture* v0.2. The code targets the v0.3 MVP, and the README says so.
+- **Spec and scope differ.** The design document is *Recipe as Code (RaC): Concept & Architecture* v0.2. This release is what that document calls the v0.3 MVP, plus eight more server providers that it leaves out of scope. The document is not in this repository.

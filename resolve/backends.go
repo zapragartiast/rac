@@ -76,8 +76,8 @@ type FamilyCheck struct {
 
 // CheckBackends applies the rules of a resolution to the machine without
 // needing a Recipe, so doctor cannot pass what lock, plan and deploy refuse.
-// existing may be nil. Every family is checked because every Recipe in the v0.3
-// scope needs a server and an application; a Platform Recipe would change that.
+// existing may be nil. Every family is checked because every Recipe this release
+// accepts needs a server and an application; a Platform Recipe would change that.
 // It does not consider --allow-backend-drift.
 func CheckBackends(ctx context.Context, existing *lock.Lock, opts Options) []FamilyCheck {
 	families := backend.Families()
