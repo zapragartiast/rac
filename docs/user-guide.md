@@ -136,17 +136,19 @@ The file itself can be at most 1 MiB, with lines of at most 16 KiB and at most 3
 
 The `provider` in the `server` block decides where your server is created. The examples use Hetzner. RaC supports nine providers in this release:
 
-| `provider` | `location` example | Sizes | Credentials to set |
+| `provider` | `location` example | Abstract sizes mapped | Credentials to set |
 | --- | --- | --- | --- |
-| `hetzner` | `nbg1` (optional, defaults to `nbg1`) | Yes | `HCLOUD_TOKEN` |
-| `digitalocean` | `sgp1` | Yes | `DIGITALOCEAN_TOKEN` |
-| `linode` | `ap-south` | Yes | `LINODE_TOKEN` |
-| `vultr` | `sgp` | Yes | `VULTR_API_KEY` |
-| `gcp` | `asia-southeast1-b` (a zone, not a region) | Yes | `GOOGLE_PROJECT`, plus your usual Google credentials |
-| `aws` | `ap-southeast-1` | Yes | Your usual AWS credentials |
-| `contabo` | `SIN` | No: set `type` and `image` | `CNTB_OAUTH2_CLIENT_ID`, `CNTB_OAUTH2_CLIENT_SECRET`, `CNTB_OAUTH2_USER`, `CNTB_OAUTH2_PASS` |
-| `upcloud` | `sg-sin1` | Yes | `UPCLOUD_TOKEN`, or `UPCLOUD_USERNAME` and `UPCLOUD_PASSWORD` |
-| `exoscale` | `ch-gva-2` | Yes | `EXOSCALE_API_KEY`, `EXOSCALE_API_SECRET` |
+| `hetzner` | `nbg1` (optional, defaults to `nbg1`) | 2 (see catalog) | `HCLOUD_TOKEN` |
+| `digitalocean` | `sgp1` | 2 (see catalog) | `DIGITALOCEAN_TOKEN` |
+| `linode` | `ap-south` | 2 (see catalog) | `LINODE_TOKEN` |
+| `vultr` | `sgp` | 2 (see catalog) | `VULTR_API_KEY` |
+| `gcp` | `asia-southeast1-b` (a zone, not a region) | 2 (see catalog) | `GOOGLE_PROJECT`, plus your usual Google credentials |
+| `aws` | `ap-southeast-1` | 2 (see catalog) | Your usual AWS credentials |
+| `contabo` | `SIN` | None: set `type` and `image` | `CNTB_OAUTH2_CLIENT_ID`, `CNTB_OAUTH2_CLIENT_SECRET`, `CNTB_OAUTH2_USER`, `CNTB_OAUTH2_PASS` |
+| `upcloud` | `sg-sin1` | 2 (see catalog) | `UPCLOUD_TOKEN`, or `UPCLOUD_USERNAME` and `UPCLOUD_PASSWORD` |
+| `exoscale` | `ch-gva-2` | 2 (see catalog) | `EXOSCALE_API_KEY`, `EXOSCALE_API_SECRET` |
+
+The full list of locations and types for each provider is in the [provider catalog](providers/README.md).
 
 Keep these points in mind:
 
