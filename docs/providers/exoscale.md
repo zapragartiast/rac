@@ -2,7 +2,7 @@
 
 Full catalog from Exoscale's public API, read from the `ch-gva-2` endpoint.
 
-**Snapshot:** 2026-11-08. **Coverage:** complete (8 zones, 49 types).
+**Coverage:** complete (8 zones, 49 types).
 
 ## Abstract sizes mapped by RaC
 

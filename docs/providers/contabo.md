@@ -2,7 +2,7 @@
 
 Contabo's catalog is not in any public source this snapshot could read. Its marketing page names the regions below but gives no API codes, and the product IDs that RaC uses as `type` (for example `V45`, the repo's example) come from the Contabo API, which needs a login.
 
-**Snapshot:** 2026-11-08. **Coverage:** not complete. Locations are marketing names only, without the API codes that `location` takes. Types are not listed.
+**Coverage:** not complete. Locations are marketing names only, without the API codes that `location` takes. Types are not listed.
 
 ## Abstract sizes mapped by RaC
 

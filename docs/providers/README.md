@@ -2,7 +2,7 @@
 
 This catalog lists the `location` codes and the `size` or `type` values for each server provider that RaC supports. Each page says what it verified and how to refresh it. Values change, so check the provider's own tools before you write a Recipe.
 
-**Snapshot:** 2026-11-08. The data came from public sources. Nothing was checked against a provider account.
+The data came from public sources. Nothing was checked against a provider account.
 
 | Provider | `provider` | Locations | Types | Coverage | Page |
 | --- | --- | --- | --- | --- | --- |

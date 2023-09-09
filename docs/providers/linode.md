@@ -2,7 +2,7 @@
 
 Full catalog from Linode's public API. Both endpoints need no token.
 
-**Snapshot:** 2026-11-08. **Coverage:** complete (33 regions, 75 types).
+**Coverage:** complete (33 regions, 75 types).
 
 ## Abstract sizes mapped by RaC
 

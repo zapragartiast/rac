@@ -2,7 +2,7 @@
 
 Regions come from AWS's public region index. Instance types come from the public EC2 price list for `us-east-1`, filtered to Linux, shared tenancy, and used capacity. A type that is not in `us-east-1` is not listed here, and not every listed type is offered in every region.
 
-**Snapshot:** 2026-11-08. **Coverage:** regions: standard commercial regions from the public index (34), local zones, Wavelength and GovCloud excluded. Types: 1249 from `us-east-1`. Not verified against `DescribeInstanceTypes`.
+**Coverage:** regions: standard commercial regions from the public index (34), local zones, Wavelength and GovCloud excluded. Types: 1249 from `us-east-1`. Not verified against `DescribeInstanceTypes`.
 
 ## Abstract sizes mapped by RaC
 

@@ -2,7 +2,7 @@
 
 Regions come from DigitalOcean's documentation. Size slugs come from the Droplet pricing page. Both are public, but the page is not an API listing, so an account can have a different set.
 
-**Snapshot:** 2026-11-08. **Coverage:** regions complete (16); sizes from the pricing page, 82 slugs. The `c-` (CPU-Optimized) and `so-` (Storage-Optimized) families did not appear on that page.
+**Coverage:** regions complete (16); sizes from the pricing page, 82 slugs. The `c-` (CPU-Optimized) and `so-` (Storage-Optimized) families did not appear on that page.
 
 ## Abstract sizes mapped by RaC
 

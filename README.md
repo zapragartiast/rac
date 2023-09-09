@@ -1,11 +1,11 @@
-# RaC: Recipe as Code
+# Recipe as Code
 
 Describe an application's environment in one file. `rcp` provisions it, deploys the app and checks that it actually works, by driving the tools you already use: OpenTofu or Terraform, and Ansible.
 
 > [!WARNING]
 > **This is `1.0.0-alpha`.** `rcp deploy` has run end to end only against stand-in tools, never against a real cloud provider. The Recipe language, the lock and the plan file can still change. Try it on something you can afford to lose. See [Status](#status) for what is proven and what is not.
 
-## Why
+## Why RaC
 
 Deploying one web app usually touches a Terraform module, a playbook, a CI pipeline, a monitoring tool and a wiki page. Each one is right on its own, but they share no model. So the server IP gets copied into an inventory by hand, success means exit code 0, and a hand-edited NGINX config goes unnoticed until something breaks.
 
@@ -29,7 +29,7 @@ recipe "webapp" {
 
   server {
     provider = "digitalocean"
-    size     = "4cpu-8gb"
+    size     = "s-2vcpu-4gb"
     location = "sgp1"
 
     os {

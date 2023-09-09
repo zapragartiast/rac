@@ -2,7 +2,7 @@
 
 Full catalog from Vultr's public API. Both endpoints need no token. Each plan lists the locations where it is sold in its own `locations` field, which this page only counts.
 
-**Snapshot:** 2026-11-08. **Coverage:** complete (33 locations, 140 plans).
+**Coverage:** complete (33 locations, 140 plans).
 
 ## Abstract sizes mapped by RaC
 

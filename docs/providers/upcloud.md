@@ -2,7 +2,7 @@
 
 UpCloud's catalog is not in this snapshot. The public pricing page is blocked to automated clients by a bot check, and the zone and plan endpoints return `401` without credentials.
 
-**Snapshot:** 2026-11-08. **Coverage:** not verified. No zones and no plans are listed.
+**Coverage:** not verified. No zones and no plans are listed.
 
 ## Abstract sizes mapped by RaC
 

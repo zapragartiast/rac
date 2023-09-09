@@ -2,7 +2,7 @@
 
 Locations come from Hetzner's documentation. Types come from Hetzner's public product pages, because the API needs a token. The product pages do not say what the `not available` label means, so it is copied as shown.
 
-**Snapshot:** 2026-11-08. **Coverage:** locations complete (6); types from product pages, 26 listed. Not verified against the API.
+**Coverage:** locations complete (6); types from product pages, 26 listed. Not verified against the API.
 
 ## Abstract sizes mapped by RaC
 

@@ -2,7 +2,7 @@
 
 Zones and predefined machine types come from Google's documentation. Custom machine types are not listed here: `e2-custom-4-8192` in the repo mapping is a custom type that these pages do not list.
 
-**Snapshot:** 2026-11-08. **Coverage:** zones complete (124 zones in 41 regions); machine types from the five family pages, 546 predefined types. Not verified against the API.
+**Coverage:** zones complete (124 zones in 41 regions); machine types from the five family pages, 546 predefined types. Not verified against the API.
 
 ## Abstract sizes mapped by RaC
 
