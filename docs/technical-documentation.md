@@ -139,13 +139,15 @@ Each place that uses a value is protected on its own, because `state.db` can be 
 
 ## Deployment flow
 
-A deployment moves through five commands. Only the last one changes infrastructure.
+A deployment moves through five commands. Only `deploy` changes infrastructure.
 
 1. `rcp validate` parses the Recipe and checks it against the schema and the rules in Values a Recipe may hold. It makes no network calls.
 2. `rcp lock` resolves each capability to an adapter and a backend, then pins them in `recipe.lock`.
 3. `rcp plan -o plan.json` diffs the Recipe against the last applied state, classifies each change and orders the work into phases. It changes no infrastructure.
 4. `rcp deploy plan.json` runs the phases in order. It refuses a stale plan, a plan that differs from what its sources produce, and any change that is not allowed to run.
 5. `rcp evaluate` and `rcp reconcile` check the running environment later, without changing it.
+
+`rcp plan -destroy -o destroy.json` and `rcp destroy destroy.json` tear the deployment down; see Teardown.
 
 `rcp deploy` takes nothing in `plan.json` on trust. It compares the recorded digests first, which gives the clearer message when a source changed. It then makes the plan again with the code `rcp plan` uses and compares the two, part by part, after decoding, so reformatting the file does no harm. Any difference is refused before anything starts. The message names the parts that differ and never their values. What runs from there on is the plan made from the sources.
 
@@ -171,7 +173,7 @@ Each change has a class. The class decides whether it may run without approval.
 | restart | Allowed | Server size change, runtime or proxy change, new application release |
 | replace | Needs `--approve-replace` | Hostname change, a resource recreated without data at risk |
 | migrate | Blocked | Postgres version or role change, dropped extension |
-| forbidden | Refused | Removing a data-bearing resource |
+| forbidden | Needs `--allow-destroy` and the deployment name | Removing a data-bearing resource |
 
 A deployment has one lifecycle state, stored in the state store:
 
@@ -180,9 +182,52 @@ A deployment has one lifecycle state, stored in the state store:
 - `READY`: the last deploy passed its evaluation
 - `HEALTHY`: the last evaluation or reconcile passed
 - `DEGRADED`: the last evaluation or reconcile failed
-- `FAILED`: the last deploy did not finish or did not pass
+- `FAILED`: the last deploy or destroy did not finish or did not pass
+- `DESTROYING`: a destroy is running
+- `DESTROYED`: the last destroy finished
 
 Only a passing evaluation marks a deployment as applied. Every run that started leaves a receipt in `.rac/receipts/` and in the state store.
+
+### Forbidden changes
+
+`--allow-destroy` lets changes of class `forbidden` through the gate, on `rcp deploy` and `rcp destroy` alike. It never works alone: the CLI then asks for the deployment name on the terminal, or takes it from `--confirm NAME`. Without a terminal and without `--confirm`, it refuses rather than wait for input. The gate runs first, so nobody types a name for a run that would be refused anyway. A typed name that does not match changes nothing. `--allow-destroy` does not let a `migrate` change through.
+
+Removing a datastore with `deploy` stops tracking it and leaves it installed on the host, as for any removed host component; the phase detail names it.
+
+### Teardown
+
+`plan.NewDestroy` makes a destroy plan. Its `removed` field holds the model being torn down, and its `desired` model is empty; a plan with `removed` is a destroy plan, which `rcp deploy` refuses and `rcp destroy` requires. The removed model is the last applied one followed by every resource the Recipe has that was never recorded, because a first deploy that failed may have created a server without being applied. Every resource is a `destroy` change, classified as a removal is. Running a destroy plan approves its `replace` changes; its `forbidden` ones, which include the server since it inherits data-bearing, need `--allow-destroy`.
+
+The plan has one phase, Infrastructure. `Executor.Destroy` renders the Infrastructure workspace of the removed model, runs `plan -destroy` and `show`, refuses any backend change other than a delete and any delete of an address no RaC resource owns, then applies. No playbook runs and no secret is resolved: what Ansible configured lives on the server. On success it calls `Store.Forget`, which removes the applied model, the outputs with the pinned host key, and the phase records, and sets the lifecycle to `DESTROYED`. Orders, receipts and observation history stay. On failure after `apply` started, the lifecycle is `FAILED` and the applied state stays, so the same plan stays fresh and running it again deletes what is left. On failure before `apply`, the order and receipt are `FAILED` but the lifecycle goes back to what it was, unless that was `DEPLOYING` or `DESTROYING` from a run that was killed.
+
+Before it starts, `Destroy` looks for `terraform.tfstate` in the workspace, the file of the local backend the rendered workspaces use:
+
+| Applied in RaC | State file | Result |
+| --- | --- | --- |
+| No | No | Refused with `ErrNothingToDestroy`; no order |
+| Yes | No | Refused with `ErrBackendStateLost`, naming the server from the outputs; no order. With `--forget`, the phase is `forgotten`: nothing reaches the backend, no credentials are needed, and RaC forgets the deployment |
+| Either | Yes | Destroy as above. `--forget` is refused |
+
+An empty state file with something applied is the recovery case: an earlier destroy deleted everything but could not record it. The backend reports nothing to delete and `Destroy` finishes the job. The CLI makes the first check itself before it opens anything, so a destroy where nothing was deployed creates no `.rac` directory and no deploy key.
+
+The confirmation prompt shows the Recipe's absolute path, and the server's provider, ID, address and location from the plan and the outputs. For a deploy that removes a datastore it says that RaC stops managing it and that it stays installed with its data, since the roles uninstall nothing. The prompt is masked like diagnostics, since outputs come from the provider.
+
+## Running on the operator's machine
+
+`rcp` drives OpenTofu, Terraform, Ansible and ssh on the operator's machine with the operator's credentials, so what reaches those programs is guarded as carefully as what reaches the server. A penetration test on 2026-11-08 ran these attacks with the real tools; each guard below has a regression test that starts from the exploit.
+
+| Attack | Guard | Where |
+| --- | --- | --- |
+| A `.rac` from a repository, archive or cache with planted files: `host_vars` that set `ansible_ssh_executable`, `.tf` files with a `data "external"` that runs during plan, a provisioner that runs during apply, or an override that sends the provider token elsewhere | `racdir.Check` refuses a `.rac` that is a link, not a directory, owned by another user, or open to group or others, which is how git and archives leave it under a umask of 022 or 002. `racdir.Ensure` makes it `0700` with a `.gitignore` of `*`. The state store, read-only or not, and the deploy key go through it | `internal/racdir` |
+| Files planted next to a playbook | Every playbook runs in a new `0700` directory from `ansible.NewRunDir`, outside `.rac`, holding the workspace and the secrets file, removed when the run ends | `backend/ansible`, `deploy/host.go` |
+| Configuration planted in the OpenTofu workspace, which has to persist for its state | `tofu.CheckWorkspace`, called by every `Init`, refuses `.tf`, `.tf.json`, `.tofu`, `.tofu.json`, `.tfvars` and `.tfvars.json` files other than `main.tf.json`, links, and directories other than `.terraform` | `backend/tofu/runner.go` |
+| A server address such as `-oProxyCommand=…`: Ansible puts the host on the ssh command line without `--`. OpenSSH 9.6 and later refuse the host that follows; older versions run the command | `server.ipv4` must be an IPv4 address and `server.ipv6` an IPv6 address, written the plain way, when the outputs are stored and again before the address is used | `deploy/host.go` |
+| A link planted at a temporary file name, written through | Temporary files get random names from `os.CreateTemp` | `writeIfChanged` |
+| Ctrl-C or SIGTERM leaving the secrets file, the backend and the lease behind | Backends run in their own process group. The first signal cancels the run's context, which interrupts the group once, waits up to `backend.StopGrace` (five minutes), and then kills it. The run ends as a failed one. A second signal interrupts the groups again, removes every run directory and exits with 130 | `backend/exec.go`, `internal/cli/interrupt.go` |
+| `ANSIBLE_HOST_KEY_CHECKING=False` in the environment: Ansible puts `StrictHostKeyChecking=no` ahead of rcp's `=yes`, and ssh takes the first | Inherited `ANSIBLE_*` variables are dropped; `ANSIBLE_HOST_KEY_CHECKING=True` is set | `ansible.Runner` |
+| `TF_CLI_ARGS*` changing what a plan means, `TF_WORKSPACE` moving the state | Dropped from OpenTofu's environment | `tofu.BaseEnv` |
+
+A relative `PATH` entry, such as `.`, never supplies a backend binary, and a backend's own configuration file in the working directory is not read; both were tested and held.
 
 ## Backends and adapters
 
@@ -281,13 +326,14 @@ The binary is `rcp`. Build it with `make build`, which writes `bin/rcp`. Command
 | `rcp doctor [recipe.rcp]` | Lists detected backends and versions, and applies the rules of `rcp lock` to each phase. Writes nothing | Local | |
 | `rcp lock [recipe.rcp]` | Resolves adapters and backends, pins them in `recipe.lock` | Local | `--allow-backend-drift` |
 | `rcp lock update [recipe.rcp]` | Re-selects adapters and re-pins versions, keeping the backend choice | Local | `--allow-backend-drift` |
-| `rcp plan [recipe.rcp]` | Locks the Recipe and shows classified changes | Changes no infrastructure | `-o`, `--out FILE`, `--allow-backend-drift`, `--no-color` |
-| `rcp deploy plan.json` | Executes a saved plan, phase by phase | Yes | `--recipe FILE`, `--approve-replace`, `--no-color` |
+| `rcp plan [recipe.rcp]` | Locks the Recipe and shows classified changes | Changes no infrastructure | `-o`, `--out FILE`, `--destroy`, `--allow-backend-drift`, `--no-color` |
+| `rcp deploy plan.json` | Executes a saved plan, phase by phase | Yes | `--recipe FILE`, `--approve-replace`, `--allow-destroy`, `--confirm NAME`, `--allow-backend-drift`, `--no-color` |
+| `rcp destroy plan.json` | Executes a saved destroy plan: deletes the server and DNS record | Yes | `--recipe FILE`, `--allow-destroy`, `--confirm NAME`, `--forget`, `--allow-backend-drift`, `--no-color` |
 | `rcp status [name]` | Shows lifecycle, last order, evaluation and drift from the state store | No | `--recipe FILE`, `--no-color` |
 | `rcp evaluate [name]` | Runs the checks now | Yes, read-only | `--recipe FILE`, `--no-color` |
 | `rcp reconcile [name]` | Reports drift from a backend plan, check-mode playbooks and the checks | Yes, read-only | `--recipe FILE`, `--no-color` |
 
-`--no-color` is accepted by every command except doctor. The `-out` spelling used by OpenTofu users is accepted as well.
+`--no-color` is accepted by every command except doctor. The `-out`, `-destroy` and `-destroy=true` spellings used by OpenTofu users are accepted as well.
 
 Exit codes are part of the contract, so scripts can tell the cases apart:
 
@@ -310,16 +356,17 @@ make build
 
 ## Testing and development
 
-The module targets Go 1.26.0, as set in `go.mod`. The Makefile holds every routine task:
+The module needs Go 1.26.0 or later and names Go 1.27.3 as its toolchain, both in `go.mod`. The toolchain line makes CI, and any build with `GOTOOLCHAIN=auto`, use a Go whose standard library has the security fixes up to 1.27.3, rather than the first 1.26 release. The Makefile holds every routine task:
 
 | Target | Runs |
 | --- | --- |
-| `make tools` | Installs the pinned golangci-lint v2.15.0 and nilaway |
+| `make tools` | Installs the pinned golangci-lint v2.15.0, nilaway and govulncheck v1.9.0 |
 | `make build` | Builds `bin/rcp` from `./cmd/rcp` |
 | `make test` | `go test -race ./...` |
 | `make lint` | golangci-lint, configured in `.golangci.yml` |
 | `make nilaway` | Nil-pointer analysis for the `radiant/rac` packages |
-| `make check` | Lint, nil analysis and tests |
+| `make vuln` | govulncheck: fails when `rcp` calls code with a known vulnerability, in its modules or the standard library. It reads the database at vuln.go.dev, so it needs the network |
+| `make check` | Lint, nil analysis, known vulnerabilities and tests |
 | `make golden` | Rewrites golden files after an intended change to diagnostics |
 
 `make golden` rewrites the golden files for Recipe diagnostics (`recipe/testdata/invalid/*.golden`) and for `recipe`, `resolve`, `backend/tofu` and `backend/ansible`. Review the diff after `make golden` before committing it.
@@ -347,7 +394,14 @@ The version lives in `Version` in `internal/cli/root.go`. A release changes it, 
 These points are open in the code as of 2026-11-07:
 
 - **`rcp migrate` does not exist.** Changes of class `migrate` are blocked, and the messages tell the user to run `rcp migrate`. No way to run them is implemented.
-- **`--allow-destroy` does not exist.** Changes of class `forbidden` are refused, and the message names this flag. No override is implemented.
+- **`rcp destroy` is unproven against a real provider.** It has run only against stand-in tools. A destroy plan's workspace is rendered from the applied model, so if a failed deploy switched the server provider, OpenTofu's state holds resources whose provider the workspace no longer configures, and the destroy fails until the Recipe matches what was created.
+- **Destroy leaves two things behind.** The Let's Encrypt certificate is not revoked, and the Cloudflare token that was on the server is not rotated.
+- **Destroy reads data sources.** `plan -destroy` refreshes the workspace's data sources: the Cloudflare zone, and the image lookups of AWS, Vultr and Exoscale. If one no longer resolves, for example because the zone was removed from the account, the destroy fails before deleting anything. Verified against OpenTofu 1.13.8 and Terraform 1.17.1 with built-in resources only: a destroy plan lists no data sources among its changes, but a provider's refresh has not been tried.
+- **A `.rac` checked out under a umask of 077 looks like one rcp made.** git then leaves it `0700`, so `racdir.Check` cannot tell. The `.gitignore` rcp writes keeps a `.rac` out of a repository by accident, but not one committed on purpose.
+- **The `.terraform` directory is trusted.** `CheckWorkspace` does not look inside it. Provider binaries planted there, with a lock file that matches them, would run; only the `.rac` check stands in front of that.
+- **A forced kill leaves secrets behind.** `kill -9`, or a machine that loses power, leaves the run directory with its secrets file in the temporary directory. A backend killed after `StopGrace` may leave processes it started.
+- **Agent forwarding.** An application fetched over SSH gets the operator's SSH agent forwarded to root on the server for the Application phase.
+- **Plan freshness is checked before the lease.** `deploy` and `destroy` compare the saved plan with the state store, then take the lease in the executor. A run that finishes in between is caught only by OpenTofu's own lock.
 - **Reconcile reports only.** `reconcile` never repairs drift. This release accepts only `mode = "report"`.
 - **Server providers are unproven.** Nine providers have adapters, and none has created a real server. `rcp deploy` has run end to end only against stand-in tools. See Server providers.
 - **Provider rules run at deploy time.** The size mapping, the `image` rule, the Google Cloud zone format and the Contabo image requirement are checked when the Infrastructure phase renders the workspace. `validate`, `lock` and `plan` accept Recipes that `deploy` then refuses. Verified by running `plan`: it succeeds for `size = "8cpu-16gb"` on `aws` and for a Google Cloud region in place of a zone. Rendering happens at the start of the Infrastructure phase, before OpenTofu runs, so a refused Recipe creates nothing.

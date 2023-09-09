@@ -91,11 +91,10 @@ func TestRunnerRunsARealPlaybook(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ok.yml"), []byte(book), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file, err := ansible.WriteSecretsFile(map[string]any{"x": "y"})
+	file, err := ansible.WriteSecretsFile(dir, map[string]any{"x": "y"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(file) }()
 	r := ansible.Runner{Binary: bin, Exec: backend.SystemExec{}, Env: os.Environ()}
 	if err := r.Run(context.Background(), dir, "ok.yml", file); err != nil {
 		t.Fatal(err)
@@ -313,11 +312,10 @@ func TestCheckReadsRealOutput(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "check.yml"), []byte(book), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file, err := ansible.WriteSecretsFile(map[string]any{"unused": "value"})
+	file, err := ansible.WriteSecretsFile(dir, map[string]any{"unused": "value"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(file) }()
 
 	r := ansible.Runner{Binary: bin, Exec: backend.SystemExec{}, Env: append(os.Environ(), "ANSIBLE_LOCALHOST_WARNING=False")}
 	tasks, err := r.Check(context.Background(), dir, "check.yml", file)

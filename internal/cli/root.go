@@ -29,7 +29,7 @@ var (
 // Version is this release of rcp. CHANGELOG.md and README.md name it too, and
 // TestVersion fails when they disagree. A build can still override it with
 // -ldflags "-X radiant/rac/internal/cli.Version=...".
-var Version = "1.0.0-alpha"
+var Version = "1.0.0-alpha.1"
 
 func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	root := &cobra.Command{
@@ -42,16 +42,17 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	root.SetOut(stdout)
 	root.SetErr(stderr)
 	root.AddCommand(newValidateCmd(), newDoctorCmd(), newLockCmd(), newPlanCmd(), newDeployCmd(),
-		newStatusCmd(), newEvaluateCmd(), newReconcileCmd())
+		newDestroyCmd(), newStatusCmd(), newEvaluateCmd(), newReconcileCmd())
 	return root
 }
 
 // terraformStyle accepts the single-dash long flags OpenTofu users type, such
-// as "-out plan.bin", which pflag would otherwise read as "-o ut".
+// as "-out plan.bin" or "-destroy", which pflag would otherwise read as
+// "-o ut" or a run of short flags.
 func terraformStyle(args []string) []string {
 	out := make([]string, len(args))
 	for i, a := range args {
-		if a == "-out" || strings.HasPrefix(a, "-out=") {
+		if a == "-out" || strings.HasPrefix(a, "-out=") || a == "-destroy" || strings.HasPrefix(a, "-destroy=") {
 			a = "-" + a
 		}
 		out[i] = a

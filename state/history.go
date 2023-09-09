@@ -22,12 +22,17 @@ const (
 	Healthy   Lifecycle = "HEALTHY"
 	Degraded  Lifecycle = "DEGRADED"
 	Failed    Lifecycle = "FAILED"
+	// Destroying and Destroyed are the teardown of rcp destroy. A failed
+	// teardown is FAILED, like a failed deploy.
+	Destroying Lifecycle = "DESTROYING"
+	Destroyed  Lifecycle = "DESTROYED"
 )
 
 // AfterObservation returns the state after evaluating a deployment or looking
 // for drift: READY or DEGRADED become HEALTHY when all is well, and HEALTHY or
 // READY become DEGRADED when it is not. A deployment that is mid-deploy or has
-// failed stays where it is: only a successful deploy brings it back.
+// failed or been destroyed stays where it is: only a successful deploy brings
+// it back.
 func (l Lifecycle) AfterObservation(ok bool) Lifecycle {
 	switch l {
 	case Ready, Healthy, Degraded:
@@ -35,7 +40,7 @@ func (l Lifecycle) AfterObservation(ok bool) Lifecycle {
 			return Healthy
 		}
 		return Degraded
-	case Pending, Deploying, Failed:
+	case Pending, Deploying, Failed, Destroying, Destroyed:
 		return l
 	}
 	return l

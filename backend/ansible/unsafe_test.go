@@ -67,11 +67,10 @@ func TestPlaybookLeavesItsOwnFieldsUntagged(t *testing.T) {
 }
 
 func TestSecretsFileIsTaggedAndPrivate(t *testing.T) {
-	file, err := ansible.WriteSecretsFile(map[string]any{"password": tricky})
+	file, err := ansible.WriteSecretsFile(t.TempDir(), map[string]any{"password": tricky})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(file) }()
 	info, err := os.Stat(file)
 	if err != nil {
 		t.Fatal(err)
@@ -148,13 +147,12 @@ func TestRecipeValuesAreNeverTemplated(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	secrets, err := ansible.WriteSecretsFile(map[string]any{
+	secrets, err := ansible.WriteSecretsFile(t.TempDir(), map[string]any{
 		"password": attack, "tricky": tricky, "app_env": map[string]string{attack: "value"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(secrets) }()
 
 	base := []string{"book.yml", "-i", "localhost,", "-c", "local", "-e", "@" + secrets, "-e", "out_dir=" + out}
 

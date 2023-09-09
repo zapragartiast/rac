@@ -86,6 +86,9 @@ type Report struct {
 // recorded as applied, and every run that started leaves a receipt.
 func (e *Executor) Run(ctx context.Context, ap *ApprovedPlan) (*Report, error) {
 	p := ap.plan
+	if p.IsDestroy() {
+		return nil, errors.New("this is a destroy plan; run it with rcp destroy")
+	}
 	name := p.Recipe.Name
 	if err := e.Store.Acquire(ctx, name, e.Owner, e.Now(), e.LeaseTTL); err != nil {
 		return nil, err
@@ -243,7 +246,13 @@ func (e *Executor) infrastructure(ctx context.Context, ap *ApprovedPlan, ph plan
 		if v.Sensitive {
 			return fail(fmt.Errorf("output %s is sensitive; the output store keeps no secrets", wsName))
 		}
-		outputs[racName] = scalar(v.Value)
+		value := scalar(v.Value)
+		if racName == "server.ipv4" || racName == "server.ipv6" {
+			if err := checkAddress(racName, value); err != nil {
+				return fail(fmt.Errorf("the backend returned %w", err))
+			}
+		}
+		outputs[racName] = value
 	}
 	if err := e.Store.SetOutputs(ctx, p.Recipe.Name, outputs); err != nil {
 		return fail(err)
@@ -267,18 +276,32 @@ func scalar(raw json.RawMessage) string {
 	return string(raw)
 }
 
+// writeIfChanged replaces path with data through a new temporary file with a
+// random name, so a symbolic link planted at a name rcp would use is never
+// written through, and readers see the old file or the new one, never half.
 func writeIfChanged(path string, data []byte) error {
 	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) { //nolint:gosec // RaC's own workspace
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+"-*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmp := f.Name()
+	_, werr := f.Write(data)
+	if err := errors.Join(werr, f.Close()); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func digest(b []byte) string {

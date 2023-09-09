@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -15,6 +16,7 @@ import (
 	"radiant/rac/deploy"
 	"radiant/rac/evaluate"
 	"radiant/rac/internal/deploykey"
+	"radiant/rac/internal/racdir"
 	"radiant/rac/recipe"
 	"radiant/rac/state"
 )
@@ -63,6 +65,9 @@ checks. The name defaults to the one in the Recipe.`,
 func runStatus(cmd *cobra.Command, name, recipePath string) error {
 	ctx, w := cmd.Context(), cmd.OutOrStdout()
 	path := state.PathFor(recipePath)
+	if err := racdir.CheckIfPresent(filepath.Dir(path)); err != nil {
+		return err
+	}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		_, _ = fmt.Fprintf(w, "%s: nothing deployed yet.\n", name)
 		return nil
@@ -97,9 +102,12 @@ func runStatus(cmd *cobra.Command, name, recipePath string) error {
 	line := func(label, value string) { _, _ = fmt.Fprintf(w, "%-10s %s\n", label, value) }
 	line("Deployment", name)
 	line("State", string(life))
-	if applied != nil {
+	switch {
+	case applied != nil:
 		line("Applied", fmt.Sprintf("%s@%s, %s", applied.Recipe, applied.Version, stamp(applied.AppliedAt)))
-	} else {
+	case life == state.Destroyed:
+		line("Applied", "nothing; the deployment was destroyed")
+	default:
 		line("Applied", "nothing yet")
 	}
 	if order != nil {
@@ -185,7 +193,9 @@ secrets. The exit code is 1 when a check fails.`,
 				return err
 			}
 			defer done()
-			result, life, err := ex.Evaluate(context.WithoutCancel(cmd.Context()), applied)
+			ctx, stop := interruptible(context.WithoutCancel(cmd.Context()), cmd.ErrOrStderr())
+			defer stop()
+			result, life, err := ex.Evaluate(ctx, applied)
 			if err != nil {
 				return err
 			}
@@ -225,7 +235,9 @@ deploy would build a new release.`,
 				return err
 			}
 			defer done()
-			r, err := ex.Observe(context.WithoutCancel(cmd.Context()), applied)
+			ctx, stop := interruptible(context.WithoutCancel(cmd.Context()), cmd.ErrOrStderr())
+			defer stop()
+			r, err := ex.Observe(ctx, applied)
 			if err != nil {
 				return err
 			}

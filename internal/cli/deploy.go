@@ -66,6 +66,7 @@ func newDeployCmd() *cobra.Command {
 		f          lockFlags
 		recipePath string
 		approvals  deploy.Approvals
+		confirm    string
 	)
 	cmd := &cobra.Command{
 		Use:   "deploy plan.json",
@@ -76,6 +77,10 @@ what those produce, as an edited file does, and a plan with changes that have
 not passed their gate. Provider credentials come from the
 environment (HCLOUD_TOKEN, CLOUDFLARE_API_TOKEN) and are never stored.
 
+Changes of class forbidden run only with --allow-destroy and a typed
+confirmation of the deployment name, or --confirm with that name where no one
+can type it.
+
 Secrets come from RAC_SECRET_* variables, named after their path:
 secret("production/app/postgres") reads RAC_SECRET_PRODUCTION_APP_POSTGRES.
 They are used for the phase that needs them and never stored.
@@ -85,60 +90,25 @@ as applied and marks it READY; any failure marks it FAILED. Either way a receipt
 is written to .rac/receipts and the exit code is 1 when evaluation fails.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDeploy(cmd, args[0], recipePath, f, approvals)
+			return runDeploy(cmd, args[0], recipePath, f, approvals, confirm)
 		},
 	}
 	cmd.Flags().StringVar(&recipePath, "recipe", "recipe.rcp", "the Recipe the plan was made from")
 	cmd.Flags().BoolVar(&approvals.Replace, "approve-replace", false, "approve changes of class replace")
+	addDestroyFlags(cmd, &approvals, &confirm)
+	cmd.Flags().BoolVar(&f.allowBackendDrift, "allow-backend-drift", false, "accept an installed backend outside the locked constraint")
 	cmd.Flags().BoolVar(&f.noColor, "no-color", false, "disable colored diagnostics")
 	return cmd
 }
 
-func runDeploy(cmd *cobra.Command, planPath, recipePath string, f lockFlags, approvals deploy.Approvals) error {
+func runDeploy(cmd *cobra.Command, planPath, recipePath string, f lockFlags, approvals deploy.Approvals, confirm string) error {
 	ctx := cmd.Context()
-	raw, err := os.ReadFile(planPath) //nolint:gosec // the plan the user named
+	rebuilt, st, err := checkedPlan(cmd, planPath, recipePath, f, false)
 	if err != nil {
 		return err
-	}
-	p, err := plan.Decode(raw)
-	if err != nil {
-		return err
-	}
-
-	l, err := resolveRecipe(cmd, recipePath, f, false, false)
-	if err != nil {
-		return err
-	}
-	st, err := state.Open(ctx, state.PathFor(recipePath))
-	if err != nil {
-		return fmt.Errorf("opening state: %w", err)
 	}
 	defer func() { _ = st.Close() }()
-	applied, err := st.LastApplied(ctx, l.recipe.Recipe.Name)
-	if err != nil {
-		return err
-	}
-	baseDigest, err := applied.Digest()
-	if err != nil {
-		return err
-	}
-	if err := deploy.CheckFresh(p, deploy.Current{
-		RecipeDigest: resolve.Digest(l.recipe.Source),
-		LockDigest:   resolve.Digest(l.result.Lock.Encode()),
-		BaseDigest:   baseDigest,
-	}); err != nil {
-		return err
-	}
-	rebuilt, err := planFrom(l, applied)
-	if err != nil {
-		return err
-	}
-	if err := deploy.CheckMatches(p, rebuilt); err != nil {
-		return err
-	}
-	// From here on nothing depends on the file. What runs is the plan made from
-	// the sources, which has just been shown to be the one that was reviewed.
-	approved, err := deploy.Approve(rebuilt, approvals)
+	approved, err := approveRun(cmd, rebuilt, approvals, confirm, st, recipePath)
 	if err != nil {
 		return err
 	}
@@ -152,7 +122,9 @@ func runDeploy(cmd *cobra.Command, planPath, recipePath string, f lockFlags, app
 		return err
 	}
 	ex.Evaluation = deployChecks
-	report, runErr := ex.Run(context.WithoutCancel(ctx), approved)
+	runCtx, stop := interruptible(context.WithoutCancel(ctx), cmd.ErrOrStderr())
+	defer stop()
+	report, runErr := ex.Run(runCtx, approved)
 	w := cmd.OutOrStdout()
 	_, _ = fmt.Fprintf(w, "Deploy key %s\n\n", key.Fingerprint)
 	if report != nil {
@@ -162,6 +134,64 @@ func runDeploy(cmd *cobra.Command, planPath, recipePath string, f lockFlags, app
 		return errInvalid
 	}
 	return runErr
+}
+
+// checkedPlan reads a saved plan and makes it again from the Recipe, the lock
+// and the applied state. It returns the plan made again, and only when the
+// saved one is identical, so nothing after it depends on the file. destroy says
+// which kind of plan the command runs. The caller closes the store.
+func checkedPlan(cmd *cobra.Command, planPath, recipePath string, f lockFlags, destroy bool) (*plan.Plan, *state.Store, error) {
+	ctx := cmd.Context()
+	raw, err := os.ReadFile(planPath) //nolint:gosec // the plan the user named
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := plan.Decode(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch {
+	case p.IsDestroy() && !destroy:
+		return nil, nil, errors.New("this plan destroys the deployment; run it with rcp destroy")
+	case !p.IsDestroy() && destroy:
+		return nil, nil, fmt.Errorf("%w; make one with rcp plan -destroy", deploy.ErrNotDestroyPlan)
+	}
+
+	l, err := resolveRecipe(cmd, recipePath, f, false, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := state.Open(ctx, state.PathFor(recipePath))
+	if err != nil {
+		return nil, nil, fmt.Errorf("opening state: %w", err)
+	}
+	fail := func(err error) (*plan.Plan, *state.Store, error) {
+		_ = st.Close()
+		return nil, nil, err
+	}
+	applied, err := st.LastApplied(ctx, l.recipe.Recipe.Name)
+	if err != nil {
+		return fail(err)
+	}
+	baseDigest, err := applied.Digest()
+	if err != nil {
+		return fail(err)
+	}
+	if err := deploy.CheckFresh(p, deploy.Current{
+		RecipeDigest: resolve.Digest(l.recipe.Source),
+		LockDigest:   resolve.Digest(l.result.Lock.Encode()),
+		BaseDigest:   baseDigest,
+	}); err != nil {
+		return fail(err)
+	}
+	rebuilt, err := planFrom(l, applied, destroy)
+	if err != nil {
+		return fail(err)
+	}
+	if err := deploy.CheckMatches(p, rebuilt); err != nil {
+		return fail(err)
+	}
+	return rebuilt, st, nil
 }
 
 // executorFor builds the executor all commands that reach a deployment share.

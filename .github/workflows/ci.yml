@@ -24,6 +24,8 @@ jobs:
         run: make lint
       - name: Nil analysis
         run: make nilaway
+      - name: Known vulnerabilities
+        run: make vuln
       - name: Test with race detector
         run: make test
       - name: Validate examples

@@ -18,8 +18,9 @@ import (
 
 func newPlanCmd() *cobra.Command {
 	var (
-		f   lockFlags
-		out string
+		f       lockFlags
+		out     string
+		destroy bool
 	)
 	cmd := &cobra.Command{
 		Use:   "plan [recipe.rcp]",
@@ -30,7 +31,10 @@ work into phases. It changes no infrastructure and no state.
 
 Changes of class replace need approval; migrate is blocked until run with
 rcp migrate; forbidden is refused without --allow-destroy. Save the plan with
--out so that what was reviewed is exactly what rcp deploy runs.`,
+-out so that what was reviewed is exactly what rcp deploy runs.
+
+With -destroy it plans tearing the whole deployment down instead. Run that plan
+with rcp destroy.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path := recipeArg(args)
@@ -38,7 +42,7 @@ rcp migrate; forbidden is refused without --allow-destroy. Save the plan with
 			if err != nil {
 				return err
 			}
-			p, base, err := buildPlan(cmd, path, l)
+			p, base, err := buildPlan(cmd, path, l, destroy)
 			if err != nil {
 				return err
 			}
@@ -50,13 +54,14 @@ rcp migrate; forbidden is refused without --allow-destroy. Save the plan with
 			return printPlan(cmd.OutOrStdout(), p, l, base, out)
 		},
 	}
-	cmd.Flags().StringVarP(&out, "out", "o", "", "save the plan to this file for rcp deploy")
+	cmd.Flags().StringVarP(&out, "out", "o", "", "save the plan to this file for rcp deploy or rcp destroy")
+	cmd.Flags().BoolVar(&destroy, "destroy", false, "plan tearing the whole deployment down, for rcp destroy")
 	cmd.Flags().BoolVar(&f.allowBackendDrift, "allow-backend-drift", false, "accept an installed backend outside the locked constraint")
 	cmd.Flags().BoolVar(&f.noColor, "no-color", false, "disable colored diagnostics")
 	return cmd
 }
 
-func buildPlan(cmd *cobra.Command, path string, l *locked) (*plan.Plan, *state.Applied, error) {
+func buildPlan(cmd *cobra.Command, path string, l *locked, destroy bool) (*plan.Plan, *state.Applied, error) {
 	ctx := cmd.Context()
 	var applied *state.Applied
 	st, err := state.OpenReadOnly(ctx, state.PathFor(path))
@@ -70,17 +75,18 @@ func buildPlan(cmd *cobra.Command, path string, l *locked) (*plan.Plan, *state.A
 			return nil, nil, fmt.Errorf("reading state: %w", err)
 		}
 	}
-	p, err := planFrom(l, applied)
+	p, err := planFrom(l, applied, destroy)
 	if err != nil {
 		return nil, nil, err
 	}
 	return p, applied, nil
 }
 
-// planFrom makes the plan of a resolved Recipe against what was last applied.
-// rcp plan saves its result, and rcp deploy makes it again to compare, so both
-// have to come from here.
-func planFrom(l *locked, applied *state.Applied) (*plan.Plan, error) {
+// planFrom makes the plan of a resolved Recipe against what was last applied,
+// or with destroy the plan that tears it down. rcp plan saves its result, and
+// rcp deploy and rcp destroy make it again to compare, so all of them have to
+// come from here.
+func planFrom(l *locked, applied *state.Applied, destroy bool) (*plan.Plan, error) {
 	in := plan.Input{
 		Desired:    model.Build(l.recipe.Recipe, l.recipe.Source, l.result),
 		Recipe:     plan.RecipeRef{Name: l.recipe.Recipe.Name, Version: l.recipe.Recipe.Version, Digest: resolve.Digest(l.recipe.Source)},
@@ -96,6 +102,9 @@ func planFrom(l *locked, applied *state.Applied) (*plan.Plan, error) {
 		}
 		in.Prev = &applied.Model
 		in.Base = &plan.Base{Version: applied.Version, Digest: d}
+	}
+	if destroy {
+		return plan.NewDestroy(in), nil
 	}
 	return plan.New(in), nil
 }
@@ -120,6 +129,9 @@ func printPlan(w io.Writer, p *plan.Plan, l *locked, base *state.Applied, out st
 	} else {
 		pf("Compared to\t%s@%s, applied %s\n", base.Recipe, base.Version, base.AppliedAt.UTC().Format("2006-01-02 15:04 UTC"))
 	}
+	if p.IsDestroy() {
+		pf("Destroy\tthe whole deployment; the host stack, TLS and application go with the server\n")
+	}
 	pf("\n")
 	_ = tw.Flush()
 
@@ -141,6 +153,9 @@ func printPlan(w io.Writer, p *plan.Plan, l *locked, base *state.Applied, out st
 	}
 	gated := false
 	for _, g := range gates {
+		if g.gate == plan.NeedsApproval && p.IsDestroy() {
+			continue // running rcp destroy approves them
+		}
 		if ids := s.Gated[g.gate]; len(ids) > 0 {
 			label := "Gate"
 			if gated {
@@ -150,13 +165,21 @@ func printPlan(w io.Writer, p *plan.Plan, l *locked, base *state.Applied, out st
 			gated = true
 		}
 	}
-	if !gated {
+	command := "rcp deploy"
+	if p.IsDestroy() {
+		command = "rcp destroy"
+	}
+	switch {
+	case gated:
+	case p.IsDestroy():
+		pf("Gate\truns with rcp destroy and a typed confirmation\n")
+	default:
 		pf("Gate\tevery change runs without approval\n")
 	}
 	if out != "" {
-		pf("Plan\tsaved to %s\n", out)
+		pf("Plan\tsaved to %s; run it with %s\n", out, command)
 	} else {
-		pf("Plan\tnot saved; use -out to save it for rcp deploy\n")
+		pf("Plan\tnot saved; use -out to save it for %s\n", command)
 	}
 	return tw.Flush()
 }

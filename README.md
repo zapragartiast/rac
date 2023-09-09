@@ -3,7 +3,7 @@
 Describe an application's environment in one file. `rcp` provisions it, deploys the app and checks that it actually works, by driving the tools you already use: OpenTofu or Terraform, and Ansible.
 
 > [!WARNING]
-> **This is `1.0.0-alpha`.** `rcp deploy` has run end to end only against stand-in tools, never against a real cloud provider. The Recipe language, the lock and the plan file can still change. Try it on something you can afford to lose. See [Status](#status) for what is proven and what is not.
+> **This is `1.0.0-alpha.1`.** `rcp deploy` and `rcp destroy` have run end to end only against stand-in tools, never against a real cloud provider. The Recipe language, the lock and the plan file can still change. Try it on something you can afford to lose. See [Status](#status) for what is proven and what is not.
 
 ## Why RaC
 
@@ -29,7 +29,7 @@ recipe "webapp" {
 
   server {
     provider = "digitalocean"
-    size     = "s-2vcpu-4gb"
+    type     = "s-2vcpu-4gb"
     location = "sgp1"
 
     os {
@@ -88,7 +88,7 @@ The ingredients (`domain`, `server`, `proxy`, `runtime`, `datastore`) say what t
 
 ### Build
 
-There are no binary releases yet. You need Go 1.26 or later and GNU make.
+There are no binary releases yet. You need Go 1.26 or later and GNU make. `go.mod` names Go 1.27.3 as the toolchain, so an older Go downloads 1.27.3 the first time it builds `rcp`, unless you set `GOTOOLCHAIN=local`.
 
 ```bash
 git clone https://github.com/zapragartiast/rac.git
@@ -141,7 +141,7 @@ Phase 6  Evaluate  (rac)
 
 Changes  11 to create, 0 to update, 0 to replace, 0 to destroy, 0 unchanged
 Gate     every change runs without approval
-Plan     saved to plan.json
+Plan     saved to plan.json; run it with rcp deploy
 ```
 
 ### Deploy
@@ -169,7 +169,14 @@ Error: nothing was started:
   secret "production/app/postgres" is not available: set RAC_SECRET_PRODUCTION_APP_POSTGRES
 ```
 
-Add `.rac/` to your `.gitignore` before you commit. It holds the state store and the deploy key, and `rcp` does not add it for you.
+When you are done, delete what you created. You type the deployment name to confirm, and `--allow-destroy` is needed because the server holds data:
+
+```bash
+../bin/rcp plan -destroy -out destroy.json
+../bin/rcp destroy destroy.json --allow-destroy
+```
+
+Never commit `.rac/`. It holds the state store, the deploy key and the OpenTofu workspace. `rcp` writes a `.gitignore` inside it that keeps git out, and refuses a `.rac` it did not make itself.
 
 The [user guide](docs/user-guide.md) walks through all of this, including the [credentials for each provider](docs/user-guide.md#choose-a-server-provider).
 
@@ -186,6 +193,7 @@ recipe.rcp ──▶ rcp lock ──▶ recipe.lock ──▶ rcp plan ──▶
 | `rcp lock`, `rcp lock update` | Resolves what the Recipe needs and pins it in `recipe.lock` | No |
 | `rcp plan` | Diffs the Recipe against the last applied state and classifies every change | No |
 | `rcp deploy` | Runs a saved plan, phase by phase | **Yes** |
+| `rcp destroy` | Runs a saved destroy plan from `rcp plan -destroy` | **Yes** |
 | `rcp status` | Shows the lifecycle state, last Order, evaluation and drift report. No network | No |
 | `rcp evaluate` | Runs the checks once. Needs no provider credentials or secrets | No |
 | `rcp reconcile` | Reports drift, using a backend plan, check-mode playbooks and the checks | No |
@@ -214,21 +222,24 @@ Every change in a plan has a class, and the class decides whether it may run:
 | `restart` | Server resize, new application release | Runs |
 | `replace` | Hostname change | Needs `--approve-replace` |
 | `migrate` | Postgres major upgrade | Blocked |
-| `forbidden` | Removing a resource that holds data | Refused |
+| `forbidden` | Removing a resource that holds data | Needs `--allow-destroy` and the deployment name typed |
 
 ## Safety
 
 - **What you review is what runs.** `deploy` takes only a saved plan. It makes the plan again from the Recipe, the lock and the applied state, and refuses a stale or edited file.
 - **No surprise deletes.** `rcp` reads OpenTofu's own plan before applying, and stops if it would delete or replace anything the RaC plan did not approve.
 - **A Recipe is untrusted input, and so is a lock.** A Recipe holds literals, references and `secret()` calls, not computation, so `rcp` running on someone else's Recipe does not run their code on your machine. Values are escaped where they reach Ansible, OpenTofu and shell commands. See [what a Recipe may hold](docs/user-guide.md#what-a-recipe-may-hold).
-- **Secrets are not stored.** Tokens and secrets come from the environment, and the Recipe, lock, plan, state and Receipts do not hold them. Ansible reads them from a temporary `0600` file that is removed when the phase ends.
+- **Secrets are not stored.** Tokens and secrets come from the environment, and the Recipe, lock, plan, state and Receipts do not hold them. Ansible reads them from a `0600` file in a private directory made for that one playbook run and removed when it ends, including when you press Ctrl-C or CI cancels the job.
+- **Only a `.rac` that `rcp` made.** A `.rac` from a repository, an archive or a cache could make OpenTofu or Ansible run code on your machine. `rcp` refuses one that is open to other users or owned by someone else, and refuses OpenTofu configuration it did not write in the workspace.
+- **Your shell settings do not weaken it.** `ANSIBLE_*` variables, such as `ANSIBLE_HOST_KEY_CHECKING=False`, and `TF_CLI_ARGS*` are not passed on, and the server address must be an IP address before it reaches `ssh`.
 - **A dedicated deploy key.** RaC creates its own ed25519 key and pins the host key on first contact. A changed host key stops the run.
 - **One run at a time.** Each deployment holds a lease while it runs.
 
-Three things you should know before you trust it:
+Four things you should know before you trust it:
 
 - `command`, `commands` and `environment` values are free text. They run on your server as the application, so deploying someone else's Recipe runs their commands there.
 - RaC logs in to the server as root over SSH, on every provider.
+- When the application's `repository` is fetched over SSH, your SSH agent is forwarded to the server for the Application phase, so that `git` there can use your keys. Root on that server can use them for as long as the phase runs.
 - Your application's secrets reach the server, and so does the Cloudflare token, which stays in `/etc/rac/cloudflare.ini` because certificate renewal needs it. Rotate it when you retire the server.
 
 ## What it supports
@@ -248,6 +259,7 @@ Three things you should know before you trust it:
 **Tested:**
 
 - The whole deploy flow, through all six phases, against stand-in tools.
+- `rcp destroy`, including its gate and the typed confirmation, against stand-in tools.
 - Hostile Recipes and locks, including a fuzz target for the lock parser.
 - The Ansible output with a real `ansible-playbook`, for syntax, templates and escaping, with no remote host.
 
@@ -259,7 +271,7 @@ Three things you should know before you trust it:
 
 **Not built yet:**
 
-- `rcp migrate` and `--allow-destroy`. Changes of class `migrate` and `forbidden` cannot run, although their messages name these.
+- `rcp migrate`. Changes of class `migrate` cannot run, although their messages name it.
 - Drift repair and continuous reconciliation. `rcp reconcile` reports on demand and changes nothing.
 - Continuing a failed deploy where it stopped. A second run goes through every phase again and relies on OpenTofu and Ansible to converge.
 - Multiple servers, other operating systems and other DNS providers.
@@ -283,8 +295,8 @@ The full list is under [Known gaps](docs/technical-documentation.md#known-gaps).
 ## Development
 
 ```bash
-make tools   # install the pinned golangci-lint and nilaway
-make check   # lint, nil analysis, tests with the race detector
+make tools   # install the pinned golangci-lint, nilaway and govulncheck
+make check   # lint, nil analysis, known vulnerabilities, tests with the race detector
 make golden  # rewrite golden files after an intended diagnostics change
 ```
 

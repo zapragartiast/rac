@@ -8,7 +8,7 @@ RaC is in alpha. `rcp deploy` has run end to end only against stand-in tools, ne
 
 You need:
 
-- **Go 1.26** and **GNU make**, to build `rcp` from source.
+- **Go 1.26** and **GNU make**, to build `rcp` from source. An older Go than 1.27.3 downloads Go 1.27.3 the first time it builds, because `go.mod` names it as the toolchain; set `GOTOOLCHAIN=local` to build with your own.
 - **OpenTofu 1.8 or later**, or **Terraform 1.5 or later**, to create servers and DNS records.
 - **Ansible 2.16 or later**, which provides `ansible-playbook`, to configure the server.
 - **An API token for your server provider**, such as a Hetzner Cloud token. The section Choose a server provider lists the variables for each provider.
@@ -253,6 +253,40 @@ Three commands look at a deployment after it is live. The name defaults to the o
 
 A passing `evaluate` or `reconcile` moves a deployment to `HEALTHY`. A failing one moves it to `DEGRADED`. Both commands exit with code `1` when they find a failure or drift, so you can use them in a script.
 
+## Tear a deployment down
+
+To delete a deployment, plan the teardown and run that plan, the same way you deploy:
+
+```bash
+./bin/rcp plan -destroy recipe.rcp -out destroy.json
+./bin/rcp destroy destroy.json --recipe recipe.rcp --allow-destroy
+```
+
+`plan -destroy` lists everything the deployment has, as `destroy`, and changes nothing. `destroy` checks the plan against the Recipe, the lock and the state store exactly as `deploy` does, then runs one OpenTofu destroy of the server and the DNS record. Everything on the server goes with it: the proxy, the runtime, the datastores, the certificate and the application.
+
+Two things guard it:
+
+- **`--allow-destroy`.** Removing anything that holds data is class `forbidden`. On one server that is the server itself, as well as each datastore, so a destroy almost always needs this flag.
+- **The deployment name.** Every destroy asks you to type the deployment name, such as `webapp-production`. Before it asks, it shows the Recipe's full path and the server it reaches, such as `hetzner server 4242 at 203.0.113.10 in nbg1, serving app.example.com`, so copies of one Recipe in a staging and a production directory cannot be mistaken for each other. Where nobody can type, as in CI, pass the name with `--confirm webapp-production` instead. Without a terminal and without `--confirm`, `destroy` refuses.
+
+`destroy` needs the provider credentials, as `deploy` does, but no secrets. If your OpenTofu or Terraform is newer than the lock allows, pass `--allow-backend-drift` to `plan` and to `destroy`.
+
+When it succeeds, the deployment is `DESTROYED`: RaC forgets what was applied and the pinned host key, and the next `plan` starts from `nothing deployed yet`. When it fails after OpenTofu started deleting, the deployment is `FAILED` and keeps what was applied, so you can run the same plan again and OpenTofu deletes what is left. When it fails before anything was deleted, for example because `tofu init` could not download a provider, the deployment keeps the state it had, such as `HEALTHY`. Either way, `destroy` leaves a receipt.
+
+A first deploy that failed is never recorded as applied, but it may have created a server that you pay for. `plan -destroy` covers that case too: it destroys what the Recipe describes as well as what was applied. Where nothing was ever deployed, `destroy` says so and creates nothing.
+
+### When OpenTofu's state is gone
+
+OpenTofu keeps the record of your server in `.rac/workspaces/infra-opentofu/terraform.tfstate` (`infra-terraform` with Terraform). That file is not a cache: if it is gone, OpenTofu no longer knows the server exists. `destroy` then refuses, because it would delete nothing while the server keeps running and billing. The message names the server RaC recorded:
+
+```text
+Error: OpenTofu's state is gone: RaC applied webapp-production, with server 4242 at 203.0.113.10, but .rac/workspaces/infra-opentofu holds no OpenTofu state, so nothing would be deleted. Nothing was started. ...
+```
+
+Restore `terraform.tfstate` from a backup and plan the destroy again. If you have no backup, delete the server in the provider console yourself, then run the same plan with `--forget`. RaC then forgets the deployment without deleting anything, and the receipt names the server you were to delete. `--forget` is refused while the state file is there.
+
+The Let's Encrypt certificate is not revoked, and the Cloudflare token that was on the server is not rotated. Rotate the token yourself.
+
 ## Credentials and secrets
 
 RaC does not store your tokens or secrets. You set them as environment variables in the shell or the CI system that runs `rcp`:
@@ -265,12 +299,16 @@ export RAC_SECRET_PRODUCTION_APP_POSTGRES="<the Postgres password>"
 
 For another server provider, set the variables listed for it in Choose a server provider.
 
-Each `secret("<path>")` in a Recipe reads the variable named after its path. Capital letters and digits stay, lower-case letters become upper case, and every other character becomes `_`. So `secret("production/app/postgres")` reads `RAC_SECRET_PRODUCTION_APP_POSTGRES`. A secret value is used only while the phase that needs it runs. Ansible reads it from a temporary file that only you can read, and `rcp` removes that file when the phase ends.
+Each `secret("<path>")` in a Recipe reads the variable named after its path. Capital letters and digits stay, lower-case letters become upper case, and every other character becomes `_`. So `secret("production/app/postgres")` reads `RAC_SECRET_PRODUCTION_APP_POSTGRES`. A secret value is used only while the phase that needs it runs. Ansible reads it from a file that only you can read, in a private directory `rcp` makes for that one playbook run and removes when it ends.
 
-Two things to know:
+If you press Ctrl-C, or your CI system cancels the job, `rcp` asks the running step to stop, then ends the run like any failed run: it removes the secrets, writes the receipt and frees the deployment. OpenTofu finishes the provider call it is in first, which can take a few minutes while a server is being created. Press Ctrl-C a second time to stop at once; `rcp` still removes the secrets, but OpenTofu may not have saved its state, and the deployment stays locked for up to an hour. Only a forced kill, such as `kill -9` or a machine that loses power, can leave a secrets file behind in the temporary directory.
 
-- The Cloudflare token is copied to `/etc/rac/cloudflare.ini` on the server, because certificate renewal needs it. Rotate the token if you retire the server.
-- The `.rac/` folder holds the state store, the deploy key and the rendered workspaces. `rcp` does not add it to `.gitignore`, so add it yourself. Never commit `.rac/deploy_key`.
+Three things to know:
+
+- The Cloudflare token is copied to `/etc/rac/cloudflare.ini` on the server, because certificate renewal needs it. Rotate the token when you retire the server, including after `rcp destroy`.
+- The `.rac/` folder holds the state store, the deploy key and the OpenTofu workspace. Never commit it or share it. `rcp` makes it readable by you alone, writes a `.gitignore` inside it so that git leaves it out, and refuses a `.rac` that is open to other users or owned by someone else: one that came from a repository, an archive or a CI cache could make OpenTofu or Ansible run code on your machine, or send your tokens elsewhere. It also refuses OpenTofu configuration in the workspace that it did not write, such as an `override.tf`.
+- `rcp` ignores `ANSIBLE_*` variables in your environment, such as `ANSIBLE_HOST_KEY_CHECKING=False`, which would otherwise turn off the host key check, and `TF_CLI_ARGS`, `TF_CLI_ARGS_<command>` and `TF_WORKSPACE`. Other `TF_` variables, such as `TF_PLUGIN_CACHE_DIR` and `TF_CLI_CONFIG_FILE`, still apply.
+- When the application's `repository` is an SSH address, your SSH agent is forwarded to the server during the Application phase, so that `git` there can clone with your keys. Root on that server can use the agent while the phase runs. Load only the key the repository needs into the agent, or fetch over `https://` from a public repository.
 
 ## Approvals and change classes
 
@@ -283,7 +321,7 @@ Every change has a class. The class decides whether `deploy` may run it.
 | `restart` | Updated with a short interruption, such as a server resize or a new release | Nothing; it runs |
 | `replace` | Recreated, with no data at risk | Approve it with `--approve-replace` |
 | `migrate` | Data must move or change, such as a Postgres major upgrade | Blocked. This release has no `rcp migrate`, so do not deploy the plan |
-| `forbidden` | Would destroy production data | Refused. This release has no override |
+| `forbidden` | Would destroy production data | Refused unless you pass `--allow-destroy` and type the deployment name |
 
 A resource with several changes takes the highest class among them. Read the `Gate` line of `plan` first. If it says a change is blocked or refused, change the Recipe so that the change is no longer needed.
 
@@ -307,6 +345,8 @@ Every command exits with one of three codes, so scripts can tell the cases apart
 | `Invalid application name` or `Reserved application name` | The label is too long, has other characters, or cannot name a PostgreSQL role and database | Choose a name that follows What a Recipe may hold |
 | `Invalid cron expression` | A field is out of range or uses a form RaC cannot convert, such as `MON` | Use numbers, `*`, lists, ranges and `*/step` |
 | `Locked adapter changed` from `lock` or `plan` | This `rcp` ships a different version of an adapter than the lock pins, usually after an upgrade | Run `rcp lock update`, then commit the lock |
+| `was not made by rcp on this machine` | `.rac` is open to other users, owned by someone else, or a link. It came from a repository, an archive or a cache, or someone changed its mode | If it came from anywhere else, delete it. If you made it yourself, run `chmod 700 .rac` |
+| `holds what rcp did not write` | A configuration file, link or folder in `.rac/workspaces/infra-*` that `rcp` did not put there | Remove it if you do not know where it came from |
 | `stale plan` from `deploy` | The Recipe, the lock or the applied state changed after `plan` | Run `plan` again and deploy the new file |
 | `plan does not match its sources` from `deploy` | `plan.json` was edited, or another version of `rcp` made it | Run `plan` again and deploy the new file |
 | `needs approval (--approve-replace)` | The plan has a change of class `replace` | Add `--approve-replace` to `deploy` |

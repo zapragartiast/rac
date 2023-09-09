@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"radiant/rac/backend"
@@ -31,10 +33,59 @@ type Runner struct {
 // planFile is the saved OpenTofu plan inside the workspace.
 const planFile = "tfplan"
 
+// configSuffixes are the files OpenTofu and Terraform read from a workspace
+// directory as configuration or variables. Each can declare a provider block
+// that sends credentials elsewhere, a data source that runs a program during
+// plan, or a provisioner that runs one during apply.
+var configSuffixes = []string{".tf", ".tf.json", ".tofu", ".tofu.json", ".tfvars", ".tfvars.json"}
+
+// CheckWorkspace refuses a workspace that holds configuration rcp did not
+// write. rcp writes main.tf.json only; OpenTofu keeps its state, its saved plan,
+// its lock file and the .terraform directory there. Any other configuration
+// file, a symbolic link or another directory means someone else wrote to it.
+func CheckWorkspace(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var found []string
+	for _, e := range entries {
+		name := e.Name()
+		switch {
+		case e.Type()&fs.ModeSymlink != 0:
+			found = append(found, name+" (a symbolic link)")
+		case e.IsDir() && name != ".terraform":
+			found = append(found, name+"/")
+		case name == "main.tf.json":
+		case slices.ContainsFunc(configSuffixes, func(s string) bool { return strings.HasSuffix(name, s) }):
+			found = append(found, name)
+		}
+	}
+	if len(found) > 0 {
+		return fmt.Errorf("the workspace %s holds what rcp did not write: %s. OpenTofu would load it and run what it says, "+
+			"so nothing was run. Remove it if you do not know where it came from", dir, strings.Join(found, ", "))
+	}
+	return nil
+}
+
 // BaseEnv returns the process environment plus the variables that make
-// OpenTofu non-interactive.
+// OpenTofu non-interactive, without those that would change what rcp's
+// commands mean. TF_CLI_ARGS and TF_CLI_ARGS_<command> add arguments to every
+// run: -refresh=false hides drift from rcp reconcile, -lock=false drops the
+// state lock. TF_WORKSPACE moves the state out of the file rcp checks before a
+// destroy.
 func BaseEnv() []string {
-	return append(os.Environ(), "TF_IN_AUTOMATION=1", "TF_INPUT=0")
+	return append(scrub(os.Environ()), "TF_IN_AUTOMATION=1", "TF_INPUT=0")
+}
+
+func scrub(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return name == "TF_CLI_ARGS" || strings.HasPrefix(name, "TF_CLI_ARGS_") || name == "TF_WORKSPACE"
+	})
 }
 
 func (r Runner) run(ctx context.Context, dir string, okCodes []int, args ...string) ([]byte, int, error) {
@@ -53,8 +104,13 @@ func (r Runner) run(ctx context.Context, dir string, okCodes []int, args ...stri
 	return nil, code, fmt.Errorf("%s %s exited with %d:\n%s", r.Binary, args[0], code, tail(stderr, 20))
 }
 
-// Init initialises the workspace; it is idempotent.
+// Init initialises the workspace; it is idempotent. Every OpenTofu run of a
+// phase starts here, so this is where a workspace holding what rcp did not
+// write is refused.
 func (r Runner) Init(ctx context.Context, dir string) error {
+	if err := CheckWorkspace(dir); err != nil {
+		return err
+	}
 	_, _, err := r.run(ctx, dir, []int{0}, "init", "-input=false", "-no-color")
 	return err
 }
@@ -63,6 +119,33 @@ func (r Runner) Init(ctx context.Context, dir string) error {
 func (r Runner) Plan(ctx context.Context, dir string) (bool, error) {
 	_, code, err := r.run(ctx, dir, []int{0, 2}, "plan", "-input=false", "-no-color", "-detailed-exitcode", "-out="+planFile)
 	return code == 2, err
+}
+
+// PlanDestroy saves a plan that deletes everything in the workspace's state
+// and reports whether there is anything to delete.
+func (r Runner) PlanDestroy(ctx context.Context, dir string) (bool, error) {
+	_, code, err := r.run(ctx, dir, []int{0, 2}, "plan", "-destroy", "-input=false", "-no-color", "-detailed-exitcode", "-out="+planFile)
+	return code == 2, err
+}
+
+// CheckOnlyDeletes refuses a destroy plan that would do anything other than
+// delete. OpenTofu never plans that for -destroy; the check keeps a broken
+// backend from creating something while RaC reports a teardown.
+func CheckOnlyDeletes(changes []ResourceChange) error {
+	var problems []string
+	for _, c := range changes {
+		for _, a := range c.Actions {
+			if a != "delete" && a != "no-op" {
+				problems = append(problems, fmt.Sprintf("%s (%s)", c.Address, strings.Join(c.Actions, ", ")))
+				break
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("the backend's destroy plan does more than delete; nothing was applied:\n  %s",
+			strings.Join(problems, "\n  "))
+	}
+	return nil
 }
 
 // ResourceChange is one planned change as OpenTofu reports it.

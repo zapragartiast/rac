@@ -48,6 +48,9 @@ type Plan struct {
 	Phases  []Phase     `json:"phases"`
 	Changes []Change    `json:"changes"`
 	Desired model.Model `json:"desired"`
+	// Removed is set only on a destroy plan: the model being torn down. A
+	// destroy plan's Desired is empty.
+	Removed *model.Model `json:"removed,omitempty"`
 }
 
 // Input is everything a plan is made from.
@@ -75,6 +78,59 @@ func New(in Input) *Plan {
 		Desired:    in.Desired,
 	}
 }
+
+// NewDestroy plans removing the whole deployment. in.Prev is the last applied
+// model and in.Desired what the Recipe describes now. A first deploy that
+// failed is never recorded as applied but may have created a server, so the
+// plan removes both: everything applied, then whatever the Recipe has that was
+// never recorded. Where both have a resource, the applied one is what exists.
+//
+// Everything runs in one Infrastructure phase: the host stack, TLS and the
+// application live on the server and go with it.
+func NewDestroy(in Input) *Plan {
+	removed := model.Model{Recipe: in.Desired.Recipe, Version: in.Desired.Version}
+	if in.Prev != nil {
+		removed.Recipe, removed.Version = in.Prev.Recipe, in.Prev.Version
+		removed.Resources = append(removed.Resources, in.Prev.Resources...)
+	}
+	for _, r := range in.Desired.Resources {
+		if _, ok := removed.Get(r.ID); !ok {
+			removed.Resources = append(removed.Resources, r)
+		}
+	}
+
+	changes := make([]Change, 0, len(removed.Resources))
+	ph := Phase{Number: 1, Stage: StageInfrastructure, Name: StageInfrastructure.String()}
+	for _, r := range removed.Resources {
+		changes = append(changes, Change{
+			ID: r.ID, Kind: r.Kind, Adapter: r.Adapter, Backend: r.Backend,
+			Action: ActionDestroy, Class: destroyClass(r),
+		})
+		ph.Changes = append(ph.Changes, r.ID)
+		if ph.Backend == "" && StageOf(r.Kind) == StageInfrastructure {
+			ph.Backend = r.Backend
+		}
+	}
+	var phases []Phase
+	if ph.Backend != "" {
+		phases = []Phase{ph}
+	}
+	return &Plan{
+		Format:     FormatVersion,
+		Recipe:     in.Recipe,
+		LockDigest: in.LockDigest,
+		Backends:   in.Backends,
+		Base:       in.Base,
+		Phases:     phases,
+		Changes:    changes,
+		Desired:    model.Model{Recipe: removed.Recipe, Version: removed.Version},
+		Removed:    &removed,
+	}
+}
+
+// IsDestroy reports whether p tears the deployment down. rcp deploy refuses
+// such a plan and rcp destroy refuses any other.
+func (p *Plan) IsDestroy() bool { return p.Removed != nil }
 
 // Change returns the change for a resource ID.
 func (p *Plan) Change(id string) (Change, bool) {

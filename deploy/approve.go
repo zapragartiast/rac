@@ -13,6 +13,9 @@ import (
 type Approvals struct {
 	// Replace approves changes of class replace.
 	Replace bool
+	// Destroy approves changes of class forbidden. The CLI sets it only for
+	// --allow-destroy together with a typed confirmation.
+	Destroy bool
 }
 
 // ApprovedPlan is a plan whose every change passed its gate. It can only be
@@ -42,12 +45,14 @@ func (e *GateError) Error() string {
 		parts = append(parts, "blocked until rcp migrate with a declared strategy: "+strings.Join(e.NeedMigration, ", "))
 	}
 	if len(e.Refused) > 0 {
-		parts = append(parts, "refused, would destroy data: "+strings.Join(e.Refused, ", "))
+		parts = append(parts, "refused, would destroy data (--allow-destroy): "+strings.Join(e.Refused, ", "))
 	}
 	return "plan not approved; " + strings.Join(parts, "; ")
 }
 
-// Approve checks every change of p against its gate.
+// Approve checks every change of p against its gate. Running a destroy plan is
+// itself the approval its replace-class removals need; its forbidden ones still
+// need Destroy.
 func Approve(p *plan.Plan, a Approvals) (*ApprovedPlan, error) {
 	if p == nil {
 		return nil, errors.New("no plan")
@@ -58,13 +63,15 @@ func Approve(p *plan.Plan, a Approvals) (*ApprovedPlan, error) {
 		switch c.Class.Gate() {
 		case plan.Allowed:
 		case plan.NeedsApproval:
-			if !a.Replace {
+			if !a.Replace && !p.IsDestroy() {
 				ge.NeedApproval = append(ge.NeedApproval, c.ID)
 			}
 		case plan.NeedsMigration:
 			ge.NeedMigration = append(ge.NeedMigration, c.ID)
 		case plan.Refused:
-			ge.Refused = append(ge.Refused, c.ID)
+			if !a.Destroy {
+				ge.Refused = append(ge.Refused, c.ID)
+			}
 		}
 		if c.Action == plan.ActionReplace || c.Action == plan.ActionDestroy {
 			deletable[c.ID] = true

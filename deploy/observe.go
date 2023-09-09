@@ -56,7 +56,14 @@ func (e *Executor) evaluateDeployment(ctx context.Context, name string, m model.
 		return result, err
 	}
 	reachable := evaluate.CheckResult{ID: reachableCheck, Source: evaluate.Derived, OK: true}
-	prober, closeProber, err := e.Prober(ctx, stored["server.ipv4"], stored["server.host_key"])
+	host, err := hostAddress(stored)
+	var (
+		prober      evaluate.Prober
+		closeProber func()
+	)
+	if err == nil {
+		prober, closeProber, err = e.Prober(ctx, host, stored["server.host_key"])
+	}
 	if err != nil {
 		reachable.OK, reachable.Detail = false, err.Error()
 		result.Checks = []evaluate.CheckResult{reachable}
@@ -117,7 +124,11 @@ func (e *Executor) receiptFor(ctx context.Context, p *plan.Plan, order int64, pl
 }
 
 func (e *Executor) hostLabel(ctx context.Context, p *plan.Plan) string {
-	if d, ok := p.Desired.Get("domain"); ok && d.Attrs["hostname"] != "" {
+	m := p.Desired
+	if p.IsDestroy() {
+		m = *p.Removed
+	}
+	if d, ok := m.Get("domain"); ok && d.Attrs["hostname"] != "" {
 		return d.Attrs["hostname"]
 	}
 	if stored, err := e.Store.Outputs(ctx, p.Recipe.Name); err == nil && stored["server.ipv4"] != "" {

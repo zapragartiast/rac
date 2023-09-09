@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,6 +73,36 @@ func (e *Executor) preflight(name string, m model.Model) error {
 	return nil
 }
 
+// hostAddress returns the server's IPv4 address from the outputs and refuses
+// anything else. It reaches the ssh command line, which Ansible builds without
+// "--", so a value starting with "-" would be read as an option such as
+// -oProxyCommand, and run on this machine.
+func hostAddress(stored map[string]string) (string, error) {
+	s := stored["server.ipv4"]
+	if s == "" {
+		return "", errors.New("server.ipv4 is missing from the output store")
+	}
+	if err := checkAddress("server.ipv4", s); err != nil {
+		return "", err
+	}
+	return s, nil
+}
+
+// checkAddress refuses an output that should be an IP address but is not one,
+// or is not written the plain way.
+func checkAddress(name, s string) error {
+	a, err := netip.ParseAddr(s)
+	switch {
+	case err != nil, a.Zone() != "", a.String() != s:
+		return fmt.Errorf("%s %q is not an IP address", name, s)
+	case name == "server.ipv4" && !a.Is4():
+		return fmt.Errorf("%s %q is not an IPv4 address", name, s)
+	case name == "server.ipv6" && !a.Is6():
+		return fmt.Errorf("%s %q is not an IPv6 address", name, s)
+	}
+	return nil
+}
+
 // waitForHost waits for SSH and cloud-init and pins the host key. A server the
 // plan approved replacing has a new key, so only then is the pin dropped.
 func (e *Executor) waitForHost(ctx context.Context, ap *ApprovedPlan, ph plan.Phase) (PhaseResult, error) {
@@ -85,9 +116,9 @@ func (e *Executor) waitForHost(ctx context.Context, ap *ApprovedPlan, ph plan.Ph
 	if err != nil {
 		return e.failPhase(ctx, res, rec, err, nil)
 	}
-	host := stored["server.ipv4"]
-	if host == "" {
-		return e.failPhase(ctx, res, rec, errors.New("server.ipv4 is missing from the output store"), nil)
+	host, err := hostAddress(stored)
+	if err != nil {
+		return e.failPhase(ctx, res, rec, err, nil)
 	}
 	pinned := stored["server.host_key"]
 	if c, ok := p.Change("server"); ok && c.Action == plan.ActionReplace {
@@ -147,8 +178,10 @@ func (e *Executor) configureHost(ctx context.Context, ap *ApprovedPlan, ph plan.
 // hostRun is a host workspace ready for one playbook.
 type hostRun struct {
 	runner ansible.Runner
-	dir    string
-	// file holds the secrets for the run; cleanup removes it.
+	// dir is the run directory: private, new for this run, and removed with
+	// everything in it, the secrets file included, by cleanup.
+	dir string
+	// file holds the secrets for the run.
 	file string
 	// secrets lists the secret values, for redaction.
 	secrets []string
@@ -156,17 +189,21 @@ type hostRun struct {
 }
 
 func (h hostRun) cleanup() {
-	if h.file != "" {
-		_ = os.Remove(h.file)
+	if h.dir != "" {
+		_ = ansible.RemoveRunDir(h.dir)
 	}
 }
 
-// prepareHost resolves secrets and renders the workspace. It returns what it
-// has so far even on an error, so the caller can redact and clean up.
+// prepareHost resolves secrets and renders the workspace in a new run
+// directory. It returns what it has so far even on an error, so the caller can
+// redact and clean up.
 func (e *Executor) prepareHost(ctx context.Context, name string, ph plan.Phase, m model.Model, book []byte) (hostRun, error) {
 	var run hostRun
 	stored, err := e.Store.Outputs(ctx, name)
 	if err != nil {
+		return run, err
+	}
+	if run.dir, err = ansible.NewRunDir(); err != nil {
 		return run, err
 	}
 	token := ""
@@ -178,13 +215,13 @@ func (e *Executor) prepareHost(ctx context.Context, name string, ph plan.Phase, 
 		return run, err
 	}
 	run.secrets, run.public = sec.Values, sec.Public
-	if run.dir, err = e.writeHostWorkspace(ph, m, stored, book); err != nil {
+	if err := e.writeHostWorkspace(run.dir, ph, m, stored, book); err != nil {
 		return run, err
 	}
 	if run.runner, err = e.Ansible(); err != nil {
 		return run, err
 	}
-	run.file, err = ansible.WriteSecretsFile(sec.Vars)
+	run.file, err = ansible.WriteSecretsFile(run.dir, sec.Vars)
 	return run, err
 }
 
@@ -204,14 +241,16 @@ func leftInstalled(p *plan.Plan, ph plan.Phase) string {
 	return "left installed on the host: " + strings.Join(ids, ", ")
 }
 
-func (e *Executor) writeHostWorkspace(ph plan.Phase, m model.Model, stored map[string]string, book []byte) (string, error) {
-	dir := filepath.Join(e.WorkDir, "workspaces", "host-ansible")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+// writeHostWorkspace renders the playbook's workspace into dir, a run
+// directory.
+func (e *Executor) writeHostWorkspace(dir string, ph plan.Phase, m model.Model, stored map[string]string, book []byte) error {
+	host, err := hostAddress(stored)
+	if err != nil {
+		return err
 	}
-	host, hostKey := stored["server.ipv4"], stored["server.host_key"]
-	if host == "" || hostKey == "" {
-		return "", errors.New("the host address or host key is missing from the output store")
+	hostKey := stored["server.host_key"]
+	if hostKey == "" {
+		return errors.New("the host key is missing from the output store")
 	}
 	knownHosts := filepath.Join(dir, "known_hosts")
 	inventory, err := ansible.Inventory(ansible.Target{
@@ -219,10 +258,10 @@ func (e *Executor) writeHostWorkspace(ph plan.Phase, m model.Model, stored map[s
 		ForwardAgent: ph.Stage == plan.StageApplication && ansible.NeedsAgent(m),
 	})
 	if err != nil {
-		return "", err
+		return err
 	}
 	if err := ansible.WriteRoles(dir); err != nil {
-		return "", err
+		return err
 	}
 	files := map[string][]byte{
 		"ansible.cfg":                  []byte(ansible.Config),
@@ -231,11 +270,11 @@ func (e *Executor) writeHostWorkspace(ph plan.Phase, m model.Model, stored map[s
 		ansible.PlaybookName(ph.Stage): book,
 	}
 	for name, data := range files {
-		if err := writeIfChanged(filepath.Join(dir, name), data); err != nil {
-			return "", err
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			return err
 		}
 	}
-	return dir, nil
+	return nil
 }
 
 func (e *Executor) startPhase(ctx context.Context, p *plan.Plan, ph plan.Phase, inputDigest string) (state.PhaseRecord, error) {

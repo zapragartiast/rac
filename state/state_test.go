@@ -65,7 +65,7 @@ func TestRecordAndReadBack(t *testing.T) {
 
 func TestReadOnlyNeverWrites(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "state.db")
+	path := filepath.Join(t.TempDir(), ".rac", "state.db")
 	st, err := state.Open(ctx, path)
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +83,7 @@ func TestReadOnlyNeverWrites(t *testing.T) {
 
 func TestLease(t *testing.T) {
 	ctx := context.Background()
-	st, err := state.Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+	st, err := state.Open(ctx, filepath.Join(t.TempDir(), ".rac", "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestLease(t *testing.T) {
 
 func TestPhasesAndOutputs(t *testing.T) {
 	ctx := context.Background()
-	st, err := state.Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+	st, err := state.Open(ctx, filepath.Join(t.TempDir(), ".rac", "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestLifecycleTransitions(t *testing.T) {
 
 func TestOrdersAndHistory(t *testing.T) {
 	ctx := context.Background()
-	st, err := state.Open(ctx, filepath.Join(t.TempDir(), "state.db"))
+	st, err := state.Open(ctx, filepath.Join(t.TempDir(), ".rac", "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

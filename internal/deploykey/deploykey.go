@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"golang.org/x/crypto/ssh"
+
+	"radiant/rac/internal/racdir"
 )
 
 // Key is a loaded deploy key.
@@ -47,6 +49,9 @@ func LoadOrCreate(path string) (*Key, error) {
 // Load loads the existing key at path. A private key readable by others is
 // refused.
 func Load(path string) (*Key, error) {
+	if err := racdir.Check(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -58,7 +63,7 @@ func Load(path string) (*Key, error) {
 }
 
 func generate(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := racdir.Ensure(filepath.Dir(path)); err != nil {
 		return err
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

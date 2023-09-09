@@ -67,7 +67,7 @@ type rig struct {
 
 func newRig(t *testing.T, responses map[string]testkit.Response) *rig {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), ".rac")
 	st, err := state.Open(context.Background(), filepath.Join(dir, "state.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -501,6 +501,14 @@ func TestFailureIsRedacted(t *testing.T) {
 
 func TestHostKeyIsPinnedAndVerified(t *testing.T) {
 	r := newRig(t, allPhases)
+	// The run directory is gone after the run, so read it while Ansible runs.
+	var kh, inv []byte
+	r.fake.OnRun = func(dir string, _ []string, args []string) {
+		if args[0] == "host-stack.yml" {
+			kh, _ = os.ReadFile(filepath.Join(dir, "known_hosts"))
+			inv, _ = os.ReadFile(filepath.Join(dir, "inventory.json"))
+		}
+	}
 	ctx := context.Background()
 	for range 2 {
 		if _, err := r.ex.Run(ctx, approve(t, newPlan(t, nil), deploy.Approvals{})); err != nil {
@@ -510,13 +518,11 @@ func TestHostKeyIsPinnedAndVerified(t *testing.T) {
 	if len(r.pinned) != 2 || r.pinned[0] != "" || r.pinned[1] != testHostKey {
 		t.Errorf("pinned = %q; first contact should pin, the next should verify", r.pinned)
 	}
-	kh, err := os.ReadFile(filepath.Join(r.dir, "workspaces", "host-ansible", "known_hosts"))
-	if err != nil || string(kh) != "203.0.113.10 "+testHostKey+"\n" {
-		t.Errorf("known_hosts = %q, %v", kh, err)
+	if string(kh) != "203.0.113.10 "+testHostKey+"\n" {
+		t.Errorf("known_hosts = %q", kh)
 	}
-	inv, err := os.ReadFile(filepath.Join(r.dir, "workspaces", "host-ansible", "inventory.json"))
-	if err != nil || !strings.Contains(string(inv), "StrictHostKeyChecking=yes") {
-		t.Errorf("inventory = %s, %v", inv, err)
+	if !strings.Contains(string(inv), "StrictHostKeyChecking=yes") {
+		t.Errorf("inventory = %s", inv)
 	}
 }
 

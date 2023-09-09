@@ -5,6 +5,8 @@ package testkit
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -33,7 +35,8 @@ type Response struct {
 
 // Tofu is a scripted tofu binary. Responses are keyed by subcommand
 // ("init", "plan", "show", "apply", "output"); an unscripted subcommand
-// succeeds with no output. Calls records every subcommand in order.
+// succeeds with no output. Calls records every subcommand in order. Like the
+// real one, a successful "apply" leaves terraform.tfstate in the workspace.
 type Tofu struct {
 	mu        sync.Mutex
 	Responses map[string]Response
@@ -54,6 +57,11 @@ func (t *Tofu) Run(_ context.Context, dir string, env []string, _ string, args .
 		t.OnRun(dir, env, args)
 	}
 	r := t.Responses[args[0]]
+	if args[0] == "apply" && r.Code == 0 && dir != "" {
+		if err := os.WriteFile(filepath.Join(dir, "terraform.tfstate"), []byte("{}\n"), 0o600); err != nil {
+			return nil, nil, 0, err
+		}
+	}
 	return []byte(r.Stdout), []byte(r.Stderr), r.Code, nil
 }
 
@@ -78,6 +86,14 @@ const CreateAll = `{"resource_changes": [
   {"address": "hcloud_ssh_key.rac_deploy", "change": {"actions": ["create"]}},
   {"address": "hcloud_server.server", "change": {"actions": ["create"]}},
   {"address": "cloudflare_dns_record.domain", "change": {"actions": ["create"]}}
+]}`
+
+// DestroyAll is a "tofu show -json" of a destroy plan for the Hetzner and
+// Cloudflare adapters.
+const DestroyAll = `{"resource_changes": [
+  {"address": "hcloud_ssh_key.rac_deploy", "change": {"actions": ["delete"]}},
+  {"address": "hcloud_server.server", "change": {"actions": ["delete"]}},
+  {"address": "cloudflare_dns_record.domain", "change": {"actions": ["delete"]}}
 ]}`
 
 // Prober is a scripted evaluate.Prober. Everything answers healthily unless a

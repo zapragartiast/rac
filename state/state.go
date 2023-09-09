@@ -21,6 +21,7 @@ import (
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
+	"radiant/rac/internal/racdir"
 	"radiant/rac/model"
 )
 
@@ -114,9 +115,10 @@ type Applied struct {
 	AppliedAt  time.Time
 }
 
-// Open opens the store at path for writing, creating and migrating it.
+// Open opens the store at path for writing, creating and migrating it. Its
+// directory must be one rcp made; see racdir.
 func Open(ctx context.Context, path string) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := racdir.Ensure(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", dsn(path, "rwc"))
@@ -134,6 +136,11 @@ func Open(ctx context.Context, path string) (*Store, error) {
 // OpenReadOnly opens an existing store without changing it. Planning uses it,
 // so that a plan never creates or alters state.
 func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
+	// A .rac rcp did not make is reported even without a store in it, so that
+	// rcp plan says so before rcp deploy refuses it.
+	if err := racdir.CheckIfPresent(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNoState
 	}
@@ -236,6 +243,29 @@ func (s *Store) RecordApplied(ctx context.Context, a Applied) error {
 			applied_at     = excluded.applied_at`,
 		a.Recipe, a.Version, a.LockDigest, string(raw), a.AppliedAt.UTC().Format(time.RFC3339Nano))
 	return err
+}
+
+// Forget removes what RaC knows about a deployment that no longer exists: its
+// applied model, its outputs, which include the pinned host key, and its phase
+// records. The next plan then starts from nothing, and the next server gets a
+// host key of its own. Orders, the lifecycle and the observation history stay:
+// they are the audit trail.
+func (s *Store) Forget(ctx context.Context, name string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	for _, q := range []string{
+		"DELETE FROM deployments WHERE name = ?",
+		"DELETE FROM outputs WHERE deployment = ?",
+		"DELETE FROM phase_records WHERE deployment = ?",
+	} {
+		if _, err := tx.ExecContext(ctx, q, name); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Digest identifies an applied state for a plan's base. Two plans against the
