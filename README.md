@@ -28,9 +28,9 @@ recipe "webapp" {
   }
 
   server {
-    provider = "digitalocean"
-    type     = "s-2vcpu-4gb"
-    location = "sgp1"
+    provider = "aws"
+    type     = "t3.medium"
+    location = "ap-southeast-1"
 
     os {
       name    = "ubuntu"
@@ -117,7 +117,7 @@ Backends     opentofu 1.13.8, ansible 2.21.5
 Compared to  nothing deployed yet
 
 Phase 1  Infrastructure  (opentofu)
-  + server  hetzner-server  create  in-place
+  + server  aws-server      create  in-place
   + domain  cloudflare-dns  create  in-place
 
 Phase 2  Wait for host  (rac)
@@ -149,10 +149,10 @@ Plan     saved to plan.json; run it with rcp deploy
 > [!CAUTION]
 > This creates real resources that your provider bills you for.
 
-You need a domain managed by Cloudflare, a Cloudflare API token that can edit its DNS, and a token for your server provider. Set `hostname` and `repository` in the Recipe to your own, then:
+You need a domain managed by Cloudflare, a Cloudflare API token that can edit its DNS, and AWS credentials that the AWS CLI can use. Set `hostname` and `repository` in the Recipe to your own, then:
 
 ```bash
-export HCLOUD_TOKEN="<your Hetzner token>"
+export AWS_PROFILE="<your AWS CLI profile>"
 export CLOUDFLARE_API_TOKEN="<your Cloudflare token>"
 export RAC_SECRET_PRODUCTION_APP_POSTGRES="<the Postgres password>"
 
@@ -165,7 +165,6 @@ export RAC_SECRET_PRODUCTION_APP_POSTGRES="<the Postgres password>"
 ```text
 Error: nothing was started:
   CLOUDFLARE_API_TOKEN is not set; the provider needs it to authenticate
-  HCLOUD_TOKEN is not set; the provider needs it to authenticate
   secret "production/app/postgres" is not available: set RAC_SECRET_PRODUCTION_APP_POSTGRES
 ```
 
@@ -246,7 +245,7 @@ Four things you should know before you trust it:
 
 | Area | Supported |
 | --- | --- |
-| Server providers | Hetzner, DigitalOcean, Linode (Akamai), Vultr, Google Cloud, AWS, Contabo, UpCloud, Exoscale |
+| Server providers | AWS, Google Cloud |
 | DNS and TLS | Cloudflare, Certbot |
 | Host | One server, Ubuntu 24.04 |
 | Proxy | NGINX |
@@ -265,7 +264,7 @@ Four things you should know before you trust it:
 
 **Not proven yet:**
 
-- No provider has created a real server, Hetzner included. Their schemas can be checked with `RAC_TOFU_VALIDATE=1`, but that is not the same thing.
+- Neither AWS nor Google Cloud has created a real server yet. Their schemas can be checked with `RAC_TOFU_VALIDATE=1`, but that is not the same thing.
 - The hardened Ansible roles have not run on a real Ubuntu host or against a real PostgreSQL.
 - The Ansible escaping is tested on ansible-core 2.21.5, while the minimum allowed is 2.16.
 

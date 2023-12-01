@@ -3,7 +3,7 @@
 
 recipe "webapp-production" {
   version = "1.0.0"
-  digest  = "sha256:2601c052f758f2b64e1c23e3a2da4757ec362894b649af070a991ed3c1d58c44"
+  digest  = "sha256:cea6ae92d6c7cbb8a78740b4af2d9d40b180f354a416a516b97f831a73ed7545"
 }
 
 backend "ansible" {
@@ -23,6 +23,14 @@ adapter "app-systemd" {
   checksum = "sha256:e4dfe277ca00a69d0da8ecfc55170bb0f0f5d9c9ae71f3768a55fb9adf88c4ce"
 }
 
+adapter "aws-server" {
+  provides = "compute.server/aws"
+  version  = "0.1.0"
+  backend  = "opentofu"
+  provider = "hashicorp/aws"
+  checksum = "sha256:b867d27e01b6bb693bece5a956a93c41a035291e6561f550f1d7b2e5a83de6b0"
+}
+
 adapter "certbot-cloudflare" {
   provides = "tls.certificate/cloudflare"
   version  = "0.1.0"
@@ -36,14 +44,6 @@ adapter "cloudflare-dns" {
   backend  = "opentofu"
   provider = "cloudflare/cloudflare"
   checksum = "sha256:22d2be5795224fabab5f3fe1c112c420775a22633aa9eaedff8ca61d7e960c98"
-}
-
-adapter "hetzner-server" {
-  provides = "compute.server/hetzner"
-  version  = "0.1.0"
-  backend  = "opentofu"
-  provider = "hetznercloud/hcloud"
-  checksum = "sha256:f9214f81cc08e78475cc761f7127b06fed5c547994800dcf93bb19efe0b71893"
 }
 
 adapter "nginx-ubuntu" {

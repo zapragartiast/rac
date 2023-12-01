@@ -11,7 +11,7 @@ You need:
 - **Go 1.26** and **GNU make**, to build `rcp` from source. An older Go than 1.27.3 downloads Go 1.27.3 the first time it builds, because `go.mod` names it as the toolchain; set `GOTOOLCHAIN=local` to build with your own.
 - **OpenTofu 1.8 or later**, or **Terraform 1.5 or later**, to create servers and DNS records.
 - **Ansible 2.16 or later**, which provides `ansible-playbook`, to configure the server.
-- **An API token for your server provider**, such as a Hetzner Cloud token. The section Choose a server provider lists the variables for each provider.
+- **Credentials for your server provider**: an AWS account set up for the AWS CLI, or a Google Cloud project with credentials for the `gcloud` CLI. The section Choose a server provider lists what each one needs.
 - **A Cloudflare API token** that can edit DNS for your domain.
 - **A domain managed by Cloudflare.**
 
@@ -53,9 +53,9 @@ recipe "my-app" {
   }
 
   server {
-    provider = "hetzner"
+    provider = "aws"
     size     = "4cpu-8gb"
-    location = "nbg1"
+    location = "ap-southeast-1"
     os {
       name    = "ubuntu"
       version = "24.04"
@@ -134,31 +134,23 @@ The file itself can be at most 1 MiB, with lines of at most 16 KiB and at most 3
 
 ## Choose a server provider
 
-The `provider` in the `server` block decides where your server is created. The examples use Hetzner. RaC supports nine providers in this release:
+The `provider` in the `server` block decides where your server is created. RaC supports two providers in this release, AWS and Google Cloud. `examples/webapp-production.rcp` uses AWS and `examples/webapp-container.rcp` uses Google Cloud:
 
 | `provider` | `location` example | Abstract sizes mapped | Credentials to set |
 | --- | --- | --- | --- |
-| `hetzner` | `nbg1` (optional, defaults to `nbg1`) | 2 (see catalog) | `HCLOUD_TOKEN` |
-| `digitalocean` | `sgp1` | 2 (see catalog) | `DIGITALOCEAN_TOKEN` |
-| `linode` | `ap-south` | 2 (see catalog) | `LINODE_TOKEN` |
-| `vultr` | `sgp` | 2 (see catalog) | `VULTR_API_KEY` |
 | `gcp` | `asia-southeast1-b` (a zone, not a region) | 2 (see catalog) | `GOOGLE_PROJECT`, plus your usual Google credentials |
 | `aws` | `ap-southeast-1` | 2 (see catalog) | Your usual AWS credentials |
-| `contabo` | `SIN` | None: set `type` and `image` | `CNTB_OAUTH2_CLIENT_ID`, `CNTB_OAUTH2_CLIENT_SECRET`, `CNTB_OAUTH2_USER`, `CNTB_OAUTH2_PASS` |
-| `upcloud` | `sg-sin1` | 2 (see catalog) | `UPCLOUD_TOKEN`, or `UPCLOUD_USERNAME` and `UPCLOUD_PASSWORD` |
-| `exoscale` | `ch-gva-2` | 2 (see catalog) | `EXOSCALE_API_KEY`, `EXOSCALE_API_SECRET` |
 
 The full list of locations and types for each provider is in the [provider catalog](providers/README.md).
 
 Keep these points in mind:
 
-- Every provider except Hetzner needs a `location`.
-- A size such as `4cpu-8gb` is mapped to a provider server type only where the table in the code lists it. For any other size, set `type` to the provider's own type name, such as `s-4vcpu-8gb` on DigitalOcean.
-- Contabo sells monthly contracts. `period` is one month, and removing the server cancels the contract rather than stopping a meter. Find your `image` ID with `cntb get images`.
-- AWS, Google Cloud and Exoscale block all traffic by default. RaC opens ports 22, 80 and 443 to everyone and nothing else. An app port without a proxy in front of it is not reachable from outside.
-- No provider has created a real server yet, Hetzner included. Check your first deploy closely.
+- Both providers need a `location`. There is no default, so you never get a server in a region you did not pick.
+- A size such as `4cpu-8gb` is mapped to a provider server type only where the table in the code lists it. For any other size, set `type` to the provider's own type name, such as `t3.large` on AWS or `e2-standard-4` on Google Cloud.
+- AWS and Google Cloud block all traffic by default. RaC opens ports 22, 80 and 443 to everyone and nothing else. An app port without a proxy in front of it is not reachable from outside.
+- Neither provider has created a real server yet. Check your first deploy closely.
 
-Some provider rules, such as a size with no mapping or a missing Contabo image, are checked only when `deploy` starts the Infrastructure phase. `validate` and `plan` do not catch them. The troubleshooting table lists the messages.
+Some provider rules, such as a size with no mapping or a Google Cloud region in place of a zone, are checked only when `deploy` starts the Infrastructure phase. `validate` and `plan` do not catch them. The troubleshooting table lists the messages.
 
 ## Check and lock the Recipe
 
@@ -190,7 +182,7 @@ A first deploy of the example Recipe prints something like this, trimmed:
 
 ```text
 Phase 1  Infrastructure  (opentofu)
-  + server  hetzner-server  create  in-place
+  + server  aws-server      create  in-place
   + domain  cloudflare-dns  create  in-place
 
 Phase 3  Host stack  (ansible)
@@ -224,7 +216,7 @@ Deploy the plan file you saved, with the Recipe it came from:
 Two safety rules apply:
 
 - If `tofu` would delete anything the plan did not approve, `deploy` stops.
-- The first time it reaches the server, `deploy` pins the server's SSH host key. If the key changes later, the deploy stops rather than trusting the new key.
+- The first time it reaches the server, `deploy` pins the server's SSH host key. If the key changes later, the deploy stops rather than trusting the new key. Only a new server, one OpenTofu returns with a different id, gets its key pinned afresh.
 
 The result is one of two states:
 
@@ -267,7 +259,7 @@ To delete a deployment, plan the teardown and run that plan, the same way you de
 Two things guard it:
 
 - **`--allow-destroy`.** Removing anything that holds data is class `forbidden`. On one server that is the server itself, as well as each datastore, so a destroy almost always needs this flag.
-- **The deployment name.** Every destroy asks you to type the deployment name, such as `webapp-production`. Before it asks, it shows the Recipe's full path and the server it reaches, such as `hetzner server 4242 at 203.0.113.10 in nbg1, serving app.example.com`, so copies of one Recipe in a staging and a production directory cannot be mistaken for each other. Where nobody can type, as in CI, pass the name with `--confirm webapp-production` instead. Without a terminal and without `--confirm`, `destroy` refuses.
+- **The deployment name.** Every destroy asks you to type the deployment name, such as `webapp-production`. Before it asks, it shows the Recipe's full path and the server it reaches, such as `aws server i-0abc12345def67890 at 203.0.113.10 in ap-southeast-1, serving app.example.com`, so copies of one Recipe in a staging and a production directory cannot be mistaken for each other. Where nobody can type, as in CI, pass the name with `--confirm webapp-production` instead. Without a terminal and without `--confirm`, `destroy` refuses.
 
 `destroy` needs the provider credentials, as `deploy` does, but no secrets. If your OpenTofu or Terraform is newer than the lock allows, pass `--allow-backend-drift` to `plan` and to `destroy`.
 
@@ -292,7 +284,7 @@ The Let's Encrypt certificate is not revoked, and the Cloudflare token that was 
 RaC does not store your tokens or secrets. You set them as environment variables in the shell or the CI system that runs `rcp`:
 
 ```bash
-export HCLOUD_TOKEN="<your Hetzner token>"
+export AWS_PROFILE="<your AWS CLI profile>"
 export CLOUDFLARE_API_TOKEN="<your Cloudflare token>"
 export RAC_SECRET_PRODUCTION_APP_POSTGRES="<the Postgres password>"
 ```
@@ -352,11 +344,10 @@ Every command exits with one of three codes, so scripts can tell the cases apart
 | `needs approval (--approve-replace)` | The plan has a change of class `replace` | Add `--approve-replace` to `deploy` |
 | `nothing has been applied` from `evaluate` or `reconcile` | No successful deploy exists yet | Deploy first, then check |
 | `host key changed` | The server presents a different SSH key from the pinned one | Check that the server is the one you expect before going on |
-| `Invalid location` from `validate`, such as `"nbg_1" is not a location name` | A location holds something other than letters, digits and hyphens, or starts with a hyphen | Use the provider's own location code, such as `nbg1` on Hetzner or `SIN` on Contabo |
-| `size "<size>" has no <Provider> server type` from `deploy` | The abstract size has no mapping for that provider | Set `type` to a provider type, such as `s-4vcpu-8gb` on DigitalOcean |
+| `Invalid location` from `validate`, such as `"nbg_1" is not a location name` | A location holds something other than letters, digits and hyphens, or starts with a hyphen | Use the provider's own location code, such as `ap-southeast-1` on AWS or `asia-southeast1-b` on Google Cloud |
+| `size "<size>" has no <Provider> server type` from `deploy` | The abstract size has no mapping for that provider | Set `type` to a provider type, such as `t3.large` on AWS |
 | `the <Provider> adapter needs location` from `deploy` | The provider has no default location | Set `location`, as in Choose a server provider |
-| `the Contabo adapter needs image` from `deploy` | Contabo has no image lookup | Set `image` to an Ubuntu image ID, listed with `cntb get images` |
-| `the <Provider> adapter takes its image from the os block; remove image` from `deploy` | `image` is set on a provider that does not use it | Remove `image`. Only Contabo accepts it |
+| `the <Provider> adapter takes its image from the os block; remove image` from `deploy` | `image` is set on a provider that does not use it | Remove `image`. Neither AWS nor Google Cloud accepts it; both take the image from the `os` block |
 | `location "<value>" is not a Google Cloud zone` from `deploy` | The Google Cloud location is a region, not a zone | Use a zone such as `asia-southeast1-b` |
 | `<tool> not found on PATH` | OpenTofu, Terraform or Ansible is not installed | Install it, then check with `rcp doctor` |
 | `<tool> is only on a relative PATH entry` | The tool was found through a PATH entry such as `.`, and RaC does not run those, so a repository cannot plant one | Install it in an absolute directory, or remove the relative entry from `PATH` |

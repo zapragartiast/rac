@@ -154,8 +154,8 @@ func TestDestroyWithNothingLeftIsUnchanged(t *testing.T) {
 
 func TestDestroyGuardrails(t *testing.T) {
 	for name, show := range map[string]string{
-		"creates":   `{"resource_changes": [{"address": "hcloud_server.server", "change": {"actions": ["create"]}}]}`,
-		"not owned": `{"resource_changes": [{"address": "hcloud_volume.data", "change": {"actions": ["delete"]}}]}`,
+		"creates":   `{"resource_changes": [{"address": "aws_instance.server", "change": {"actions": ["create"]}}]}`,
+		"not owned": `{"resource_changes": [{"address": "aws_ebs_volume.data", "change": {"actions": ["delete"]}}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, map[string]testkit.Response{"plan": {Code: 2}, "show": {Stdout: show}})
@@ -176,13 +176,13 @@ func TestDestroyNeedsOnlyProviderCredentials(t *testing.T) {
 	withBackendState(t, r)
 	r.ex.Secrets = nil // a teardown resolves no secrets
 	r.ex.Getenv = func(k string) string {
-		if k == "HCLOUD_TOKEN" {
+		if k == "CLOUDFLARE_API_TOKEN" {
 			return ""
 		}
 		return "x"
 	}
 	_, err := r.ex.Destroy(context.Background(), approve(t, destroyPlan(t, nil), deploy.Approvals{Destroy: true}), none)
-	if err == nil || !strings.Contains(err.Error(), "HCLOUD_TOKEN is not set") {
+	if err == nil || !strings.Contains(err.Error(), "CLOUDFLARE_API_TOKEN is not set") {
 		t.Fatalf("got %v", err)
 	}
 	if r.fake.Called() != "" {
@@ -311,7 +311,7 @@ func TestForgetIsRefusedWhileTheStateIsThere(t *testing.T) {
 func TestFailedDestroyBeforeDeletingKeepsTheLifecycle(t *testing.T) {
 	for name, responses := range map[string]map[string]testkit.Response{
 		"init fails":      {"init": {Code: 1, Stderr: "Failed to query available provider packages"}},
-		"guardrail fires": {"plan": {Code: 2}, "show": {Stdout: `{"resource_changes": [{"address": "hcloud_server.server", "change": {"actions": ["create"]}}]}`}},
+		"guardrail fires": {"plan": {Code: 2}, "show": {Stdout: `{"resource_changes": [{"address": "aws_instance.server", "change": {"actions": ["create"]}}]}`}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, allPhases)

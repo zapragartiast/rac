@@ -75,7 +75,7 @@ func newDeployCmd() *cobra.Command {
 a Recipe, lock or deployment that has changed since, a plan that differs from
 what those produce, as an edited file does, and a plan with changes that have
 not passed their gate. Provider credentials come from the
-environment (HCLOUD_TOKEN, CLOUDFLARE_API_TOKEN) and are never stored.
+environment (such as GOOGLE_PROJECT and CLOUDFLARE_API_TOKEN) and are never stored.
 
 Changes of class forbidden run only with --allow-destroy and a typed
 confirmation of the deployment name, or --confirm with that name where no one

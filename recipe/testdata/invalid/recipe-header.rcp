@@ -7,7 +7,7 @@ recipe "Demo_App" {
   }
 
   server {
-    provider = "hetzner"
+    provider = "aws"
     size     = "large"
 
     os {

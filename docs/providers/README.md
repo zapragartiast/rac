@@ -6,15 +6,8 @@ The data came from public sources. Nothing was checked against a provider accoun
 
 | Provider | `provider` | Locations | Types | Coverage | Page |
 | --- | --- | --- | --- | --- | --- |
-| Hetzner Cloud | `hetzner` | 6 | 26 | Locations complete; types from product pages | [hetzner.md](hetzner.md) |
-| DigitalOcean | `digitalocean` | 16 | 82 | Regions complete; sizes from the pricing page | [digitalocean.md](digitalocean.md) |
-| Linode | `linode` | 33 | 75 | Complete from the public API | [linode.md](linode.md) |
-| Vultr | `vultr` | 33 | 140 | Complete from the public API | [vultr.md](vultr.md) |
 | Google Cloud | `gcp` | 41 regions, 124 zones | 546 predefined | Zones and predefined types from the docs; no custom types | [gcp.md](gcp.md) |
 | AWS | `aws` | 34 | 1,249 | Regions from the public index; types from the `us-east-1` price list | [aws.md](aws.md) |
-| Contabo | `contabo` | 7 groups, no codes | not listed | Not verified; needs a login | [contabo.md](contabo.md) |
-| UpCloud | `upcloud` | not listed | not listed | Not verified; needs a login | [upcloud.md](upcloud.md) |
-| Exoscale | `exoscale` | 8 | 49 | Complete from the public API | [exoscale.md](exoscale.md) |
 
 ## How to read the pages
 

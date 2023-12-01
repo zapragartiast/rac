@@ -6,62 +6,9 @@ import (
 	"radiant/rac/model"
 )
 
-// Provider pins. A new major version is a deliberate adapter release.
-var (
-	hcloudProvider     = Provider{Source: "hetznercloud/hcloud", Version: "~> 1.45"}
-	cloudflareProvider = Provider{Source: "cloudflare/cloudflare", Version: "~> 5.0"}
-)
-
-// hetznerSizes maps abstract sizes to Hetzner server types. Only sizes whose
-// type was checked against Hetzner's current line-up are listed; for anything
-// else the Recipe sets type explicitly. Verify with `hcloud server-type list`.
-var hetznerSizes = map[string]string{
-	"2cpu-4gb": "cpx22",
-	"4cpu-8gb": "cpx32",
-}
-
-const hetznerDefaultLocation = "nbg1"
-
-func hetznerServer(r model.Resource, in Inputs) (Fragment, error) {
-	serverType, location, err := serverSpec{
-		name: "Hetzner", sizes: hetznerSizes, typeHint: "cpx32", location: hetznerDefaultLocation,
-	}.resolve(r, in)
-	if err != nil {
-		return Fragment{}, err
-	}
-	labels := map[string]string{"managed-by": "rac", "rac-recipe": in.Recipe}
-
-	return Fragment{
-		Providers: map[string]Provider{"hcloud": hcloudProvider},
-		Resources: map[string]map[string]any{
-			"hcloud_ssh_key.rac_deploy": {
-				"name":       "rac-" + in.Recipe,
-				"public_key": in.DeployKey,
-				"labels":     labels,
-			},
-			"hcloud_server.server": {
-				"name":        in.Recipe,
-				"server_type": serverType,
-				"image":       r.Attrs["os.name"] + "-" + r.Attrs["os.version"],
-				"location":    location,
-				"ssh_keys":    []string{ref("hcloud_ssh_key.rac_deploy.id")},
-				"labels":      labels,
-				"public_net":  map[string]any{"ipv4_enabled": true, "ipv6_enabled": true},
-			},
-		},
-		Outputs: map[string]Output{
-			"server.id":   {Value: ref("hcloud_server.server.id")},
-			"server.ipv4": {Value: ref("hcloud_server.server.ipv4_address")},
-			"server.ipv6": {Value: ref("hcloud_server.server.ipv6_address")},
-		},
-		Exports: map[string]string{"server.ipv4": ref("hcloud_server.server.ipv4_address")},
-		Owners: map[string]string{
-			"hcloud_ssh_key.rac_deploy": r.ID,
-			"hcloud_server.server":      r.ID,
-		},
-		Env: []string{"HCLOUD_TOKEN"},
-	}, nil
-}
+// cloudflareProvider is pinned to a major version; a new one is a deliberate
+// adapter release.
+var cloudflareProvider = Provider{Source: "cloudflare/cloudflare", Version: "~> 5.0"}
 
 func cloudflareDNS(r model.Resource, in Inputs) (Fragment, error) {
 	ipv4, ok := in.Exports["server.ipv4"]

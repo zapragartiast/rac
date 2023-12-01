@@ -28,19 +28,9 @@ var servers = []struct {
 	// firewall is what must open the proxy's ports; "" if the provider has
 	// none by default.
 	firewall string
-	ipv6     bool
 }{
-	{provider: "digitalocean", attrs: map[string]string{"size": "4cpu-8gb", "location": "sgp1"}, env: []string{"DIGITALOCEAN_TOKEN"}, ipv6: true},
-	{provider: "linode", attrs: map[string]string{"size": "4cpu-8gb", "location": "ap-south"}, env: []string{"LINODE_TOKEN"}, ipv6: true},
-	{provider: "vultr", attrs: map[string]string{"size": "4cpu-8gb", "location": "sgp"}, env: []string{"VULTR_API_KEY"}, ipv6: true},
 	{provider: "gcp", attrs: map[string]string{"size": "4cpu-8gb", "location": "asia-southeast1-b"}, env: []string{"GOOGLE_PROJECT"}, root: true, firewall: "google_compute_firewall"},
 	{provider: "aws", attrs: map[string]string{"size": "4cpu-8gb", "location": "ap-southeast-1"}, root: true, firewall: "aws_security_group"},
-	{
-		provider: "contabo", attrs: map[string]string{"type": "V45", "location": "SIN", "image": "00000000-0000-0000-0000-000000000000"},
-		env: []string{"CNTB_OAUTH2_CLIENT_ID", "CNTB_OAUTH2_CLIENT_SECRET", "CNTB_OAUTH2_PASS", "CNTB_OAUTH2_USER"},
-	},
-	{provider: "upcloud", attrs: map[string]string{"size": "4cpu-8gb", "location": "sg-sin1"}, root: true},
-	{provider: "exoscale", attrs: map[string]string{"size": "4cpu-8gb", "location": "ch-gva-2"}, env: []string{"EXOSCALE_API_KEY", "EXOSCALE_API_SECRET"}, root: true, firewall: "exoscale_security_group_rule"},
 }
 
 func serverResource(provider string, attrs map[string]string) model.Resource {
@@ -94,8 +84,8 @@ func TestEveryServerAdapterRenders(t *testing.T) {
 			if ws.Outputs["server_ipv4"] != "server.ipv4" || ws.Outputs["server_id"] != "server.id" {
 				t.Errorf("outputs = %v", ws.Outputs)
 			}
-			if _, has := ws.Outputs["server_ipv6"]; has != s.ipv6 {
-				t.Errorf("ipv6 output = %v, want %v", has, s.ipv6)
+			if _, has := ws.Outputs["server_ipv6"]; has {
+				t.Error("neither AWS nor Google Cloud gets an IPv6 address from this adapter")
 			}
 			wantEnv := append(slices.Clone(s.env), "CLOUDFLARE_API_TOKEN")
 			slices.Sort(wantEnv)
@@ -127,7 +117,7 @@ func TestEveryServerAdapterRenders(t *testing.T) {
 // when the provider publishes a newer one.
 func TestLookedUpImagesCannotReplaceAServer(t *testing.T) {
 	for provider, field := range map[string]string{
-		"aws": `"ami"`, "gcp": `initialize_params[0].image`, "exoscale": `"template_id"`,
+		"aws": `"ami"`, "gcp": `initialize_params[0].image`,
 	} {
 		for _, s := range servers {
 			if s.provider != provider {
@@ -169,11 +159,10 @@ func TestServerAdapterRefusals(t *testing.T) {
 		want           string
 	}{
 		{"no location", "aws", map[string]string{"size": "2cpu-4gb"}, "needs location"},
-		{"unknown size", "digitalocean", map[string]string{"size": "64cpu-256gb", "location": "sgp1"}, "set type"},
-		{"no sizes at Contabo", "contabo", map[string]string{"size": "2cpu-4gb", "location": "EU", "image": "x"}, "set type"},
-		{"Contabo needs an image", "contabo", map[string]string{"type": "V45", "location": "EU"}, "cntb get images"},
-		{"image elsewhere is not ignored", "vultr", map[string]string{"size": "2cpu-4gb", "location": "sgp", "image": "x"}, "remove image"},
-		{"image at Hetzner is not ignored", "hetzner", map[string]string{"size": "2cpu-4gb", "image": "x"}, "remove image"},
+		{"no location at Google", "gcp", map[string]string{"size": "2cpu-4gb"}, "needs location"},
+		{"unknown size", "aws", map[string]string{"size": "64cpu-256gb", "location": "ap-southeast-1"}, "set type"},
+		{"image at AWS is not ignored", "aws", map[string]string{"size": "2cpu-4gb", "location": "ap-southeast-1", "image": "x"}, "remove image"},
+		{"image at Google is not ignored", "gcp", map[string]string{"size": "2cpu-4gb", "location": "asia-southeast1-b", "image": "x"}, "remove image"},
 		{"region is not a zone at Google", "gcp", map[string]string{"size": "2cpu-4gb", "location": "europe"}, "not a Google Cloud zone"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -193,7 +182,7 @@ func TestEveryProviderResolves(t *testing.T) {
 	}
 	for _, s := range servers {
 		t.Run(s.provider, func(t *testing.T) {
-			edited := strings.Replace(string(src), `provider = "hetzner"`, `provider = "`+s.provider+`"`, 1)
+			edited := strings.Replace(string(src), `provider = "aws"`, `provider = "`+s.provider+`"`, 1)
 			path := filepath.Join(t.TempDir(), "recipe.rcp")
 			if err := os.WriteFile(path, []byte(edited), 0o600); err != nil {
 				t.Fatal(err)
@@ -227,7 +216,7 @@ func TestProvidersValidate(t *testing.T) {
 	if err != nil {
 		t.Skip("tofu is not installed")
 	}
-	files := map[string]string{"hetzner": filepath.Join("testdata", "webapp-production.main.tf.json")}
+	files := map[string]string{"webapp-production": filepath.Join("testdata", "webapp-production.main.tf.json")}
 	for _, s := range servers {
 		files[s.provider] = filepath.Join("testdata", "servers", s.provider+".main.tf.json")
 	}

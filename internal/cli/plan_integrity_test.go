@@ -129,7 +129,7 @@ func TestEditedActionDoesNotOpenTheDeleteGuardrail(t *testing.T) {
 	replaceInRecipe(t, path, `size     = "4cpu-8gb"`, `size     = "2cpu-4gb"`)
 	file := savedPlan(t, path)
 	fake.Responses["show"] = testkit.Response{Stdout: `{"resource_changes": [
-		{"address": "hcloud_server.server", "change": {"actions": ["delete", "create"]}}]}`}
+		{"address": "aws_instance.server", "change": {"actions": ["delete", "create"]}}]}`}
 
 	code, stderr, called := runDeployOf(file, path, fake)
 	if code != exitUsage || strings.Contains(called, "apply") || !strings.Contains(stderr, "did not approve") {

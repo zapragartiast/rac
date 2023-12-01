@@ -34,7 +34,6 @@ var Version = "1.0.0-alpha.1"
 func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "rcp",
-		Short:         "Recipe as Code: deploy and verify an application from one Recipe",
 		Version:       Version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -43,6 +42,7 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	root.SetErr(stderr)
 	root.AddCommand(newValidateCmd(), newDoctorCmd(), newLockCmd(), newPlanCmd(), newDeployCmd(),
 		newDestroyCmd(), newStatusCmd(), newEvaluateCmd(), newReconcileCmd())
+	setupHelp(root)
 	return root
 }
 

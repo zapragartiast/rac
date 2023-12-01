@@ -31,7 +31,7 @@ RaC is one Go module (`radiant/rac`) with one CLI, `rcp`. Each package has one j
 | `model` | Desired model: the Recipe as resources |
 | `plan` | Diff, change classes and gates, phases, plan file |
 | `deploy` | Approval gates, stale-plan check, preflight, phase executor, drift report |
-| `backend/tofu` | OpenTofu adapters (Hetzner and Cloudflare in `adapters.go`, the other server providers in `servers.go`), workspace rendering, runner, delete guardrail |
+| `backend/tofu` | OpenTofu adapters (Cloudflare in `adapters.go`, the AWS and Google Cloud servers in `servers.go`), workspace rendering, runner, delete guardrail |
 | `backend/ansible` | Host workspace rendering with values tagged `!unsafe` (`yaml.go`), phase secrets, `ansible-playbook` runner |
 | `backend/sshhost` | Waiting for SSH and cloud-init, host key pinning, connections for checks |
 | `adapter/roles` | Ansible roles embedded in the binary |
@@ -45,13 +45,13 @@ An approved run of a plan stays inside `deploy`. It uses `backend/tofu` and `bac
 
 ## Language and model
 
-A Recipe is one HCL file with a single `recipe` block. Its blocks describe what the application needs, not how to build it. `rcp` turns each block into capabilities, such as `compute.server/hetzner` or `runtime.node`, and an adapter provides each capability.
+A Recipe is one HCL file with a single `recipe` block. Its blocks describe what the application needs, not how to build it. `rcp` turns each block into capabilities, such as `compute.server/aws` or `runtime.node`, and an adapter provides each capability.
 
 | Block | Holds |
 | --- | --- |
 | `recipe "<name>"` | Name and `version` |
 | `domain` | `hostname`, `provider` (cloudflare), `tls` |
-| `server` | `provider` (one of nine, see Server providers), `size` or `type`, `location`, `image` (Contabo only), `os` |
+| `server` | `provider` (`aws` or `gcp`, see Server providers), `size` or `type`, `location`, `os`. `image` is parsed, but both adapters refuse it |
 | `proxy "nginx"` | `source`, such as `distro` |
 | `runtime "node"` or `"container"` | `version` (node) or `engine` (container) |
 | `datastore "postgresql"` or `"redis"` | `version`, `role`, `extensions`, `credentials` |
@@ -112,7 +112,7 @@ Without computation, the checks below cannot be bypassed by wrapping a value, an
 | Line breaks in `environment` | Refused | An environment file cannot hold them |
 | `repository` | `https://`, `ssh://` or `user@host:path`, with no credentials. Plain `http://` and local paths are refused | Git runs a program for `ext::` URLs, and takes an argument starting with `-` as an option, including a host in `ssh://-oProxyCommand=...` |
 | `ref`, `image` | Fixed shapes that start with a letter or digit | They reach `git` and `docker` |
-| `server.type`, `server.location`, `server.image` | Letters, digits and a few separators | They reach `main.tf.json`. `location` allows capitals because Contabo uses `SIN` |
+| `server.type`, `server.location`, `server.image` | Letters, digits and a few separators | They reach `main.tf.json`. `location` allows capitals because some providers use them |
 | `recipe` name | At most 59 characters, ending in a letter or digit | It becomes `rac-<name>`, and Google Cloud allows 63 characters |
 | `application` name | At most 28 characters. Not `postgres`, `template0`, `template1`, `public` or `none`, and no `pg-` or `pg_` prefix | It becomes a directory, a Linux user (`rac-<name>`, 32 characters), a systemd unit, and a PostgreSQL role and database |
 | `process`, `schedule` and `http` names | At most 64 characters | They become unit names and check IDs |
@@ -237,15 +237,8 @@ An adapter's checksum covers its role files. A change to a role changes the chec
 
 | Adapter | Provides | Backend | Notes |
 | --- | --- | --- | --- |
-| `hetzner-server` | `compute.server/hetzner` | OpenTofu or Terraform (`hcloud` provider) | Outputs `id`, `ipv4`, `ipv6` |
-| `digitalocean-server` | `compute.server/digitalocean` | OpenTofu or Terraform (`digitalocean/digitalocean`) | Outputs `id`, `ipv4`, `ipv6` |
-| `linode-server` | `compute.server/linode` | OpenTofu or Terraform (`linode/linode`) | Outputs `id`, `ipv4`, `ipv6` |
-| `vultr-server` | `compute.server/vultr` | OpenTofu or Terraform (`vultr/vultr`) | Outputs `id`, `ipv4`, `ipv6` |
-| `gcp-server` | `compute.server/gcp` | OpenTofu or Terraform (`hashicorp/google`) | Outputs `id`, `ipv4` |
 | `aws-server` | `compute.server/aws` | OpenTofu or Terraform (`hashicorp/aws`) | Outputs `id`, `ipv4` |
-| `contabo-server` | `compute.server/contabo` | OpenTofu or Terraform (`contabo/contabo`) | Outputs `id`, `ipv4` |
-| `upcloud-server` | `compute.server/upcloud` | OpenTofu or Terraform (`UpCloudLtd/upcloud`) | Outputs `id`, `ipv4` |
-| `exoscale-server` | `compute.server/exoscale` | OpenTofu or Terraform (`exoscale/exoscale`) | Outputs `id`, `ipv4` |
+| `gcp-server` | `compute.server/gcp` | OpenTofu or Terraform (`hashicorp/google`) | Outputs `id`, `ipv4` |
 | `cloudflare-dns` | `dns.record/cloudflare` | OpenTofu or Terraform (`cloudflare` provider) | Outputs `fqdn` |
 | `certbot-cloudflare` | `tls.certificate/cloudflare` | Ansible, role `certbot` | Outputs certificate and key paths |
 | `nginx-ubuntu` | `proxy.nginx` | Ansible, role `nginx` | Option `source = "distro"` |
@@ -281,34 +274,26 @@ The `server` block's `provider` picks the server adapter. Server adapters differ
 
 | `provider` | `location` example | Sizes | Credentials |
 | --- | --- | --- | --- |
-| `hetzner` | `nbg1` (default) | Yes | `HCLOUD_TOKEN` |
-| `digitalocean` | `sgp1` | Yes | `DIGITALOCEAN_TOKEN` |
-| `linode` | `ap-south` | Yes | `LINODE_TOKEN` |
-| `vultr` | `sgp` | Yes | `VULTR_API_KEY` |
 | `gcp` | `asia-southeast1-b` (a zone) | Yes | `GOOGLE_PROJECT`, plus the usual Google credentials |
 | `aws` | `ap-southeast-1` | Yes | The usual AWS credentials |
-| `contabo` | `SIN` | No: `type` and `image` required | `CNTB_OAUTH2_CLIENT_ID`, `CNTB_OAUTH2_CLIENT_SECRET`, `CNTB_OAUTH2_USER`, `CNTB_OAUTH2_PASS` |
-| `upcloud` | `sg-sin1` | Yes | `UPCLOUD_TOKEN`, or `UPCLOUD_USERNAME` and `UPCLOUD_PASSWORD` |
-| `exoscale` | `ch-gva-2` | Yes | `EXOSCALE_API_KEY`, `EXOSCALE_API_SECRET` |
 
 Rules that differ by provider:
 
-- `location` is required everywhere except Hetzner, which defaults to `nbg1`.
-- A size is mapped to a provider type only where the table in `backend/tofu/servers.go` lists it, and only for `2cpu-4gb` and `4cpu-8gb`. Other providers take `type` from the Recipe.
-- The `image` attribute is accepted only by Contabo. Any other adapter refuses it, because it would otherwise be silently ignored.
+- `location` is required. No adapter has a default.
+- A size is mapped to a provider type only where the table in `backend/tofu/servers.go` lists it, and only for `2cpu-4gb` and `4cpu-8gb`. Any other size needs `type`.
+- Both adapters refuse the `image` attribute, because they find the image from the `os` block and would otherwise ignore it silently.
 - On Google Cloud, `location` must be a zone, and RaC derives the region from it. An address, such as `europe`, is refused.
-- RaC logs in as root over SSH on every provider. On AWS, Google Cloud, Exoscale and UpCloud, a cloud-init config allows root login with the deploy key only.
-- AWS, Google Cloud and Exoscale deny traffic by default. RaC opens ports 22, 80 and 443 to `0.0.0.0/0` and nothing else. Vultr gets the same ports through UFW rules in cloud-init, if UFW is present.
+- RaC logs in as root over SSH on every provider. On AWS and Google Cloud, a cloud-init config allows root login with the deploy key only.
+- AWS and Google Cloud deny traffic by default. RaC opens ports 22, 80 and 443 to `0.0.0.0/0` and nothing else.
 - AWS and Google Cloud use the default network. AWS and Google Cloud reserve a static address (an Elastic IP and a static external address), so a resize keeps it.
-- Contabo sells monthly contracts. `period` is one month, and removing the server cancels the contract rather than stopping a meter. `image` is the ID of an Ubuntu image, listed with `cntb get images`.
 
-No adapter has created a real server yet, Hetzner included. The provider schemas are checked by `TestProvidersValidate`, which is skipped unless `RAC_TOFU_VALIDATE=1` is set. With that variable set, the test downloads every provider.
+Neither adapter has created a real server yet. The provider schemas are checked by `TestProvidersValidate`, which is skipped unless `RAC_TOFU_VALIDATE=1` is set. With that variable set, the test downloads every provider.
 
 ### Credentials
 
 RaC reads credentials from the environment and stores none of them:
 
-- The variables for the chosen server provider, listed in Server providers. Hetzner uses `HCLOUD_TOKEN`.
+- The credentials for the chosen server provider, listed in Server providers. AWS reads its usual chain (`AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, roles); Google Cloud needs `GOOGLE_PROJECT` plus its usual credentials.
 - `CLOUDFLARE_API_TOKEN` for Cloudflare DNS
 - `RAC_SECRET_<PATH>` for each `secret("<path>")`. For example, `secret("production/app/postgres")` reads `RAC_SECRET_PRODUCTION_APP_POSTGRES`. Vault, Infisical and SOPS are planned.
 
@@ -396,15 +381,15 @@ These points are open in the code as of 2026-11-07:
 - **`rcp migrate` does not exist.** Changes of class `migrate` are blocked, and the messages tell the user to run `rcp migrate`. No way to run them is implemented.
 - **`rcp destroy` is unproven against a real provider.** It has run only against stand-in tools. A destroy plan's workspace is rendered from the applied model, so if a failed deploy switched the server provider, OpenTofu's state holds resources whose provider the workspace no longer configures, and the destroy fails until the Recipe matches what was created.
 - **Destroy leaves two things behind.** The Let's Encrypt certificate is not revoked, and the Cloudflare token that was on the server is not rotated.
-- **Destroy reads data sources.** `plan -destroy` refreshes the workspace's data sources: the Cloudflare zone, and the image lookups of AWS, Vultr and Exoscale. If one no longer resolves, for example because the zone was removed from the account, the destroy fails before deleting anything. Verified against OpenTofu 1.13.8 and Terraform 1.17.1 with built-in resources only: a destroy plan lists no data sources among its changes, but a provider's refresh has not been tried.
+- **Destroy reads data sources.** `plan -destroy` refreshes the workspace's data sources: the Cloudflare zone, and the AMI lookup of AWS. If one no longer resolves, for example because the zone was removed from the account, the destroy fails before deleting anything. Verified against OpenTofu 1.13.8 and Terraform 1.17.1 with built-in resources only: a destroy plan lists no data sources among its changes, but a provider's refresh has not been tried.
 - **A `.rac` checked out under a umask of 077 looks like one rcp made.** git then leaves it `0700`, so `racdir.Check` cannot tell. The `.gitignore` rcp writes keeps a `.rac` out of a repository by accident, but not one committed on purpose.
 - **The `.terraform` directory is trusted.** `CheckWorkspace` does not look inside it. Provider binaries planted there, with a lock file that matches them, would run; only the `.rac` check stands in front of that.
 - **A forced kill leaves secrets behind.** `kill -9`, or a machine that loses power, leaves the run directory with its secrets file in the temporary directory. A backend killed after `StopGrace` may leave processes it started.
 - **Agent forwarding.** An application fetched over SSH gets the operator's SSH agent forwarded to root on the server for the Application phase.
 - **Plan freshness is checked before the lease.** `deploy` and `destroy` compare the saved plan with the state store, then take the lease in the executor. A run that finishes in between is caught only by OpenTofu's own lock.
 - **Reconcile reports only.** `reconcile` never repairs drift. This release accepts only `mode = "report"`.
-- **Server providers are unproven.** Nine providers have adapters, and none has created a real server. `rcp deploy` has run end to end only against stand-in tools. See Server providers.
-- **Provider rules run at deploy time.** The size mapping, the `image` rule, the Google Cloud zone format and the Contabo image requirement are checked when the Infrastructure phase renders the workspace. `validate`, `lock` and `plan` accept Recipes that `deploy` then refuses. Verified by running `plan`: it succeeds for `size = "8cpu-16gb"` on `aws` and for a Google Cloud region in place of a zone. Rendering happens at the start of the Infrastructure phase, before OpenTofu runs, so a refused Recipe creates nothing.
+- **Server providers are unproven.** AWS and Google Cloud have adapters, and neither has created a real server. `rcp deploy` has run end to end only against stand-in tools. See Server providers.
+- **Provider rules run at deploy time.** The size mapping, the `image` rule and the Google Cloud zone format are checked when the Infrastructure phase renders the workspace. `validate`, `lock` and `plan` accept Recipes that `deploy` then refuses. Verified by running `plan`: it succeeds for `size = "8cpu-16gb"` on `aws` and for a Google Cloud region in place of a zone. Rendering happens at the start of the Infrastructure phase, before OpenTofu runs, so a refused Recipe creates nothing.
 - **Port clashes pass `validate`.** `port = 80` with a proxy, or `port = 5432` with PostgreSQL, is accepted, although both would want the same port on the host. This has not been run on a real host.
 - **The hardened roles are unproven on a real host.** The `argv` calls, the image quoting and the quoted SQL identifiers have passed syntax checks only. They have not run on Ubuntu or against a real PostgreSQL.
 - **`!unsafe` is tested on one Ansible version.** The tests ran on ansible-core 2.21.5, while the minimum is Ansible 2.16.
@@ -414,4 +399,4 @@ These points are open in the code as of 2026-11-07:
 - **Narrow scope otherwise.** Cloudflare is the only DNS provider. nginx, Node, Docker, PostgreSQL and Redis are the only proxy, runtime and datastores. Everything runs on Ubuntu 24.04 only.
 - **Secrets come from environment variables only.** Vault, Infisical and SOPS are planned.
 - **Partial language.** Blocks listed under Language and model are reported as unsupported.
-- **Spec and scope differ.** The design document is *Recipe as Code (RaC): Concept & Architecture* v0.2. This release is what that document calls the v0.3 MVP, plus eight more server providers that it leaves out of scope. The document is not in this repository.
+- **Spec and scope differ.** The design document is *Recipe as Code (RaC): Concept & Architecture* v0.2. This release covers what that document calls the v0.3 MVP, with AWS and Google Cloud as the server providers in place of the Hetzner it names. The document is not in this repository.

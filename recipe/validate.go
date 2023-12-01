@@ -21,8 +21,8 @@ var (
 	sizeRe     = regexp.MustCompile(`^\d+cpu-\d+gb$`)
 	toolRe     = regexp.MustCompile(`^[a-z][a-z0-9_-]*@[0-9][0-9A-Za-z.+-]*$`)
 	pathRe     = regexp.MustCompile(`^/[\x21-\x7e]*$`)
-	// Providers differ in case: Hetzner uses "nbg1", Contabo "SIN", UpCloud
-	// "de-fra1" and Google Cloud "europe-west3-a".
+	// AWS uses regions such as "ap-southeast-1", Google Cloud zones such as
+	// "europe-west3-a"; other providers differ in case.
 	locationRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
 	serverTypeRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	osImageRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
@@ -169,11 +169,11 @@ func validateServer(s *Server) hcl.Diagnostics {
 	}
 	if s.Type != "" && !serverTypeRe.MatchString(s.Type) {
 		diags = append(diags, errorAt(s.TypeRange, "Invalid server type",
-			"%q is not a provider instance type, such as \"cx22\" or \"t3.medium\".", s.Type))
+			"%q is not a provider instance type, such as \"t3.medium\" on AWS or \"e2-standard-4\" on Google Cloud.", s.Type))
 	}
 	if s.Location != "" && !locationRe.MatchString(s.Location) {
 		diags = append(diags, errorAt(s.LocationRange, "Invalid location",
-			"%q is not a location name, such as \"nbg1\".", s.Location))
+			"%q is not a location name, such as \"ap-southeast-1\" or \"asia-southeast1-b\".", s.Location))
 	}
 	if s.Image != "" && !osImageRe.MatchString(s.Image) {
 		diags = append(diags, errorAt(s.ImageRange, "Invalid server image",

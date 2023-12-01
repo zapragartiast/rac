@@ -235,7 +235,7 @@ func TestNoAdapterForVersion(t *testing.T) {
 }
 
 func TestNoAdapterForProvider(t *testing.T) {
-	r, src := parseInline(t, strings.Replace(exampleSrc(t), `provider = "hetzner"`, `provider = "no-such-cloud"`, 1))
+	r, src := parseInline(t, strings.Replace(exampleSrc(t), `provider = "aws"`, `provider = "no-such-cloud"`, 1))
 	_, diags := run(t, r, src, nil, resolve.Options{Detector: allInstalled})
 	wantError(t, diags, "No adapter for capability", "compute.server/no-such-cloud")
 }

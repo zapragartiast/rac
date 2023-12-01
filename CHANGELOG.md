@@ -6,6 +6,25 @@ Notable changes to RaC are recorded here. The format follows
 
 ## [Unreleased]
 
+### Removed
+
+- **Server providers other than AWS and Google Cloud.** The Hetzner, DigitalOcean,
+  Linode, Vultr, Contabo, UpCloud and Exoscale adapters and their catalog pages are gone,
+  so testing can concentrate on two providers. A Recipe that names one of them now fails
+  at `rcp lock` and `rcp plan` with `No adapter for capability`. `location` has no
+  default any more, because only the Hetzner adapter had one. Locks made with
+  `hetzner-server` need `rcp lock update` after the Recipe moves to `aws` or `gcp`.
+- The examples now use AWS (`webapp-production.rcp`, `ap-southeast-1`) and Google Cloud
+  (`webapp-container.rcp`, `asia-southeast1-b`).
+
+### Security
+
+- **A rerun of a plan that replaces the server verifies the host key it pinned.** Before,
+  every run of such a plan dropped the pin, so after a run that failed past Wait for host,
+  the rerun accepted any key at the server's address and sent secrets and the forwarded
+  SSH agent to it. The pin is now dropped only when OpenTofu returns a different server
+  id. From the source audit of 2026-11-17.
+
 ## [1.0.0-alpha.1] - 2026-11-08
 
 Adds `rcp destroy` and closes attacks through the operator's machine: a `.rac` from

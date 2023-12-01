@@ -320,7 +320,7 @@ func TestObserveReportsDriftAndChangesNothing(t *testing.T) {
 		"plan": {Code: 2},
 		"show": {Stdout: `{"resource_changes": [
 			{"address": "cloudflare_record.domain", "change": {"actions": ["update"]}},
-			{"address": "hcloud_server.server", "change": {"actions": ["no-op"]}}]}`},
+			{"address": "aws_instance.server", "change": {"actions": ["no-op"]}}]}`},
 		"application.yml": {Stdout: "PLAY [Application] ****\nTASK [Gathering Facts] ****\nok: [h]\n" +
 			"TASK [app : Render the environment] ****\nchanged: [h]\nTASK [app : Reload systemd] ****\nok: [h]\n"},
 		"tls.yml": {Code: 2, Stdout: "fatal: [h]: FAILED! => password " + testPassword},
@@ -350,7 +350,7 @@ func TestObserveReportsDriftAndChangesNothing(t *testing.T) {
 			t.Errorf("%s = %q, want %s (items %+v)", subject, got[subject], kind, rep.Items)
 		}
 	}
-	if _, ok := got["hcloud_server.server"]; ok {
+	if _, ok := got["aws_instance.server"]; ok {
 		t.Error("a no-op is not drift")
 	}
 	if rep.Lifecycle != state.Degraded {
@@ -526,6 +526,87 @@ func TestHostKeyIsPinnedAndVerified(t *testing.T) {
 	}
 }
 
+// replacePlan is a plan that moves the server to another location, which
+// replaces it, against a deployment whose server has id prevID and a pinned key.
+func replacePlan(t *testing.T, r *rig, prevID string) *deploy.ApprovedPlan {
+	t.Helper()
+	// A server that holds data is a migration, so this one is marked as holding
+	// none; what matters here is only that the backend may replace it.
+	m := desired(t)
+	m.Resources = append([]model.Resource(nil), m.Resources...)
+	for i := range m.Resources {
+		if m.Resources[i].ID == "server" {
+			m.Resources[i].DataBearing = false
+		}
+	}
+	prev := m
+	prev.Resources = append([]model.Resource(nil), m.Resources...)
+	found := false
+	for i := range prev.Resources {
+		if prev.Resources[i].ID == "server" {
+			attrs := map[string]string{}
+			for k, v := range prev.Resources[i].Attrs {
+				attrs[k] = v
+			}
+			attrs["location"] = "eu-west-1"
+			prev.Resources[i].Attrs = attrs
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the example has no server")
+	}
+	p := plan.New(plan.Input{
+		Desired: m,
+		Recipe:  plan.RecipeRef{Name: "webapp-production", Version: "1.0.0", Digest: "sha256:r"},
+		Prev:    &prev, LockDigest: "sha256:l",
+	})
+	if c, ok := p.Change("server"); !ok || c.Action != plan.ActionReplace {
+		t.Fatalf("server change = %+v, want replace", c)
+	}
+	if err := r.store.SetOutputs(context.Background(), "webapp-production", map[string]string{
+		"server.id": prevID, "server.ipv4": "203.0.113.10", "server.host_key": "ssh-ed25519 AAAAoldkey",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return approve(t, p, deploy.Approvals{Replace: true})
+}
+
+func TestReplacePlanRerunVerifiesThePinItMade(t *testing.T) {
+	// The backend replaced server 1111 with 4242. The first run pins the new
+	// server's key and fails later; the rerun of the same plan must verify
+	// that key, not accept whatever answers.
+	responses := map[string]testkit.Response{
+		"plan": {Code: 2}, "show": {Stdout: testkit.CreateAll}, "output": {Stdout: testkit.Outputs},
+		"host-stack.yml": {Code: 2},
+	}
+	r := newRig(t, responses)
+	ap := replacePlan(t, r, "1111")
+	ctx := context.Background()
+	if _, err := r.ex.Run(ctx, ap); err == nil {
+		t.Fatal("the first run should fail in Host stack")
+	}
+	delete(responses, "host-stack.yml")
+	responses["plan"] = testkit.Response{Code: 0}
+	if _, err := r.ex.Run(ctx, ap); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.pinned) != 2 || r.pinned[0] != "" || r.pinned[1] != testHostKey {
+		t.Errorf("pinned = %q; the new server should be pinned once, then verified", r.pinned)
+	}
+}
+
+func TestReplacePlanKeepsThePinWhileTheServerIsTheSame(t *testing.T) {
+	// OpenTofu has nothing left to do: server 4242 is the one already pinned.
+	r := newRig(t, map[string]testkit.Response{"plan": {Code: 0}, "output": {Stdout: testkit.Outputs}})
+	if _, err := r.ex.Run(context.Background(), replacePlan(t, r, "4242")); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.pinned) != 1 || r.pinned[0] != "ssh-ed25519 AAAAoldkey" {
+		t.Errorf("pinned = %q; the stored key belongs to this server and must be verified", r.pinned)
+	}
+}
+
 func TestChangedHostKeyStopsBeforeConfiguring(t *testing.T) {
 	r := newRig(t, allPhases)
 	r.ex.Waiter = func(context.Context, string, string) (string, error) {
@@ -570,7 +651,7 @@ func TestGuardrailStopsUnapprovedDelete(t *testing.T) {
 	// The RaC plan says create; OpenTofu says it would replace the server.
 	r := newRig(t, map[string]testkit.Response{
 		"plan": {Code: 2},
-		"show": {Stdout: `{"resource_changes": [{"address": "hcloud_server.server", "change": {"actions": ["delete", "create"]}}]}`},
+		"show": {Stdout: `{"resource_changes": [{"address": "aws_instance.server", "change": {"actions": ["delete", "create"]}}]}`},
 	})
 	_, err := r.ex.Run(context.Background(), approve(t, newPlan(t, nil), deploy.Approvals{}))
 	if err == nil || !strings.Contains(err.Error(), "did not approve") {
@@ -588,13 +669,13 @@ func TestGuardrailStopsUnapprovedDelete(t *testing.T) {
 func TestMissingCredentialStopsBeforeBackend(t *testing.T) {
 	r := newRig(t, nil)
 	r.ex.Getenv = func(k string) string {
-		if k == "HCLOUD_TOKEN" {
+		if k == "CLOUDFLARE_API_TOKEN" {
 			return ""
 		}
 		return "x"
 	}
 	_, err := r.ex.Run(context.Background(), approve(t, newPlan(t, nil), deploy.Approvals{}))
-	if err == nil || !strings.Contains(err.Error(), "HCLOUD_TOKEN is not set") {
+	if err == nil || !strings.Contains(err.Error(), "CLOUDFLARE_API_TOKEN is not set") {
 		t.Fatalf("got %v", err)
 	}
 	if r.fake.Called() != "" {

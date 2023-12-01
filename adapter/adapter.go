@@ -20,7 +20,7 @@ import (
 type Capability struct {
 	Kind     string // such as "compute", "runtime", "datastore"
 	Name     string // such as "server", "node", "postgresql"
-	Provider string // such as "hetzner"; empty when not provider-specific
+	Provider string // such as "aws"; empty when not provider-specific
 }
 
 func (c Capability) String() string {

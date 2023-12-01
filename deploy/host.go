@@ -103,8 +103,10 @@ func checkAddress(name, s string) error {
 	return nil
 }
 
-// waitForHost waits for SSH and cloud-init and pins the host key. A server the
-// plan approved replacing has a new key, so only then is the pin dropped.
+// waitForHost waits for SSH and cloud-init and pins the host key. The stored
+// key always belongs to the server that exists now: the Infrastructure phase
+// clears it when the backend returns a different server id. So it is verified
+// on every run, including a rerun of a plan that replaced the server.
 func (e *Executor) waitForHost(ctx context.Context, ap *ApprovedPlan, ph plan.Phase) (PhaseResult, error) {
 	p := ap.plan
 	res := PhaseResult{Phase: ph}
@@ -121,9 +123,6 @@ func (e *Executor) waitForHost(ctx context.Context, ap *ApprovedPlan, ph plan.Ph
 		return e.failPhase(ctx, res, rec, err, nil)
 	}
 	pinned := stored["server.host_key"]
-	if c, ok := p.Change("server"); ok && c.Action == plan.ActionReplace {
-		pinned = ""
-	}
 	e.logf("Phase %d  %s: waiting for %s", ph.Number, ph.Name, host)
 	key, err := e.Waiter(ctx, host, pinned)
 	if err != nil {

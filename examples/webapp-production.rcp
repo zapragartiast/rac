@@ -10,9 +10,9 @@ recipe "webapp-production" {
   }
 
   server {
-    provider = "hetzner"
+    provider = "aws"
     size     = "4cpu-8gb"
-    location = "nbg1"
+    location = "ap-southeast-1"
 
     os {
       name    = "ubuntu"

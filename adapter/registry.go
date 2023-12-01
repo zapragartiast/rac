@@ -55,19 +55,8 @@ func server(name, provider string, outputs ...string) Manifest {
 // Builtin returns the adapters compiled into this release.
 func Builtin() *Registry {
 	return NewRegistry(
-		Manifest{
-			Name: "hetzner-server", Version: "0.1.0", Provides: "compute.server/hetzner",
-			Backends: infra("hetznercloud/hcloud"), OS: ubuntu2404,
-			Outputs: []string{"id", "ipv4", "ipv6"},
-		},
-		server("digitalocean", "digitalocean/digitalocean", "id", "ipv4", "ipv6"),
-		server("linode", "linode/linode", "id", "ipv4", "ipv6"),
-		server("vultr", "vultr/vultr", "id", "ipv4", "ipv6"),
-		server("gcp", "hashicorp/google", "id", "ipv4"),
 		server("aws", "hashicorp/aws", "id", "ipv4"),
-		server("contabo", "contabo/contabo", "id", "ipv4"),
-		server("upcloud", "UpCloudLtd/upcloud", "id", "ipv4"),
-		server("exoscale", "exoscale/exoscale", "id", "ipv4"),
+		server("gcp", "hashicorp/google", "id", "ipv4"),
 		Manifest{
 			Name: "cloudflare-dns", Version: "0.1.0", Provides: "dns.record/cloudflare",
 			Backends: infra("cloudflare/cloudflare"),

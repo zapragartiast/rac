@@ -61,10 +61,10 @@ func TestRenderGolden(t *testing.T) {
 	if !bytes.Equal(ws.JSON, want) {
 		t.Errorf("main.tf.json differs from %s:\n%s", golden, ws.JSON)
 	}
-	if strings.Join(ws.Env, ",") != "CLOUDFLARE_API_TOKEN,HCLOUD_TOKEN" {
+	if strings.Join(ws.Env, ",") != "CLOUDFLARE_API_TOKEN" {
 		t.Errorf("env = %v", ws.Env)
 	}
-	if ws.Owners["hcloud_server.server"] != "server" || ws.Owners["cloudflare_dns_record.domain"] != "domain" {
+	if ws.Owners["aws_instance.server"] != "server" || ws.Owners["cloudflare_dns_record.domain"] != "domain" {
 		t.Errorf("owners = %v", ws.Owners)
 	}
 	if ws.Outputs["server_ipv4"] != "server.ipv4" {
@@ -85,20 +85,20 @@ func TestRenderUnknownSize(t *testing.T) {
 }
 
 func TestCheckDeletes(t *testing.T) {
-	owners := map[string]string{"hcloud_server.server": "server", "hcloud_ssh_key.rac_deploy": "server",
+	owners := map[string]string{"aws_instance.server": "server", "aws_key_pair.rac_deploy": "server",
 		"cloudflare_dns_record.domain": "domain"}
 	changes := []tofu.ResourceChange{
-		{Address: "hcloud_server.server", Actions: []string{"delete", "create"}},
+		{Address: "aws_instance.server", Actions: []string{"delete", "create"}},
 		{Address: "cloudflare_dns_record.domain", Actions: []string{"update"}},
 	}
 	if err := tofu.CheckDeletes(changes, owners, map[string]bool{}); err == nil ||
-		!strings.Contains(err.Error(), "hcloud_server.server (delete, create), part of server") {
+		!strings.Contains(err.Error(), "aws_instance.server (delete, create), part of server") {
 		t.Errorf("unapproved replace must be stopped, got %v", err)
 	}
 	if err := tofu.CheckDeletes(changes, owners, map[string]bool{"server": true}); err != nil {
 		t.Errorf("approved replace should pass: %v", err)
 	}
-	stray := []tofu.ResourceChange{{Address: "hcloud_volume.data[0]", Actions: []string{"delete"}}}
+	stray := []tofu.ResourceChange{{Address: "aws_ebs_volume.data[0]", Actions: []string{"delete"}}}
 	if err := tofu.CheckDeletes(stray, owners, map[string]bool{"server": true}); err == nil {
 		t.Error("deleting something no RaC resource owns must be stopped")
 	}
@@ -117,7 +117,7 @@ func TestRunnerParsesShowAndOutputs(t *testing.T) {
 		t.Fatalf("plan: %v %v", changed, err)
 	}
 	rc, err := r.Show(ctx, ".")
-	if err != nil || len(rc) != 3 || rc[1].Address != "hcloud_server.server" {
+	if err != nil || len(rc) != 5 || rc[2].Address != "aws_instance.server" {
 		t.Fatalf("show: %+v %v", rc, err)
 	}
 	out, err := r.Outputs(ctx, ".")

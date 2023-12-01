@@ -13,7 +13,7 @@ import (
 
 const (
 	addEnv    = "NODE_ENV     = \"production\""
-	addServer = `location = "nbg1"`
+	addServer = `location = "ap-southeast-1"`
 )
 
 func exampleSource(t *testing.T) string {
@@ -162,13 +162,11 @@ func TestLegitimateValuesStayValid(t *testing.T) {
 		name  string
 		edits [][2]string
 	}{
-		{"contabo", [][2]string{
-			{`size     = "4cpu-8gb"`, `type = "V45"`},
-			{addServer, `location = "SIN"` + "\n" + `image = "afecbb85-e2fc-46f0-9684-b46b1faf00bb"`},
-		}},
 		{"aws", [][2]string{{`size     = "4cpu-8gb"`, `type = "t3.medium"`}, {addServer, `location = "eu-central-1"`}}},
-		{"exoscale", [][2]string{{`size     = "4cpu-8gb"`, `type = "standard.medium"`}, {addServer, `location = "de-fra-1"`}}},
-		{"upcloud", [][2]string{{`size     = "4cpu-8gb"`, `type = "2xCPU-4GB"`}, {addServer, `location = "de-fra1"`}}},
+		{"gcp", [][2]string{
+			{`provider = "aws"`, `provider = "gcp"`},
+			{`size     = "4cpu-8gb"`, `type = "e2-standard-4"`}, {addServer, `location = "europe-west3-a"`},
+		}},
 		{"repository https", [][2]string{{"git@example.com:company/app.git", "https://github.com/company/app.git"}}},
 		{"repository ssh", [][2]string{{"git@example.com:company/app.git", "ssh://git@example.com:2222/company/app.git"}}},
 		{"ref tag", [][2]string{{`ref        = "main"`, `ref = "v1.2.3-rc.1"`}}},

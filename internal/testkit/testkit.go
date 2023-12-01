@@ -72,27 +72,30 @@ func (t *Tofu) Called() string {
 	return strings.Join(t.Calls, " ")
 }
 
-// Outputs is a typical "tofu output -json" for the Hetzner and Cloudflare
+// Outputs is a typical "tofu output -json" for the AWS and Cloudflare
 // adapters.
 const Outputs = `{
   "server_id":   {"value": "4242", "sensitive": false, "type": "string"},
   "server_ipv4": {"value": "203.0.113.10", "sensitive": false, "type": "string"},
-  "server_ipv6": {"value": "2001:db8::1", "sensitive": false, "type": "string"},
   "domain_fqdn": {"value": "app.example.com", "sensitive": false, "type": "string"}
 }`
 
 // CreateAll is a "tofu show -json" planning to create everything.
 const CreateAll = `{"resource_changes": [
-  {"address": "hcloud_ssh_key.rac_deploy", "change": {"actions": ["create"]}},
-  {"address": "hcloud_server.server", "change": {"actions": ["create"]}},
+  {"address": "aws_key_pair.rac_deploy", "change": {"actions": ["create"]}},
+  {"address": "aws_security_group.server", "change": {"actions": ["create"]}},
+  {"address": "aws_instance.server", "change": {"actions": ["create"]}},
+  {"address": "aws_eip.server", "change": {"actions": ["create"]}},
   {"address": "cloudflare_dns_record.domain", "change": {"actions": ["create"]}}
 ]}`
 
-// DestroyAll is a "tofu show -json" of a destroy plan for the Hetzner and
+// DestroyAll is a "tofu show -json" of a destroy plan for the AWS and
 // Cloudflare adapters.
 const DestroyAll = `{"resource_changes": [
-  {"address": "hcloud_ssh_key.rac_deploy", "change": {"actions": ["delete"]}},
-  {"address": "hcloud_server.server", "change": {"actions": ["delete"]}},
+  {"address": "aws_key_pair.rac_deploy", "change": {"actions": ["delete"]}},
+  {"address": "aws_security_group.server", "change": {"actions": ["delete"]}},
+  {"address": "aws_instance.server", "change": {"actions": ["delete"]}},
+  {"address": "aws_eip.server", "change": {"actions": ["delete"]}},
   {"address": "cloudflare_dns_record.domain", "change": {"actions": ["delete"]}}
 ]}`
 

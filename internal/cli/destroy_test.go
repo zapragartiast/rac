@@ -105,7 +105,7 @@ func TestDestroyThenStartOver(t *testing.T) {
 		t.Errorf("backend calls = %q", called)
 	}
 	for _, want := range []string{"This destroys webapp-production, deployed from " + path,
-		"hetzner server 4242 at 203.0.113.10 in nbg1, serving app.example.com", "with server, domain",
+		"aws server 4242 at 203.0.113.10 in ap-southeast-1, serving app.example.com", "with server, domain",
 		"The data in server, ", "Type the deployment name (webapp-production)"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("prompt lacks %q", want)
@@ -177,7 +177,7 @@ func TestDeployAllowDestroy(t *testing.T) {
 	withTyped(t, true, "webapp\n")
 	code, stderr, called = runDeployOf(file, path, fake, "--allow-destroy")
 	wantRefused(t, code, stderr, called, "the name typed is not")
-	for _, want := range []string{"This deploy changes webapp-production", "hetzner server 4242 at 203.0.113.10",
+	for _, want := range []string{"This deploy changes webapp-production", "aws server 4242 at 203.0.113.10",
 		"RaC stops managing datastore.redis. It stays installed on the server with its data"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, stderr)

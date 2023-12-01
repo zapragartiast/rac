@@ -76,12 +76,14 @@ type Server struct {
 	// Type is a provider-specific instance type that overrides Size.
 	Type      string    `hcl:"type,optional"`
 	TypeRange hcl.Range `hcl:"type,attr_value_range"`
-	// Location is a provider-specific location, such as "nbg1" on Hetzner.
-	// Only the Hetzner adapter has a default.
+	// Location is a provider-specific location: an AWS region such as
+	// "ap-southeast-1", or a Google Cloud zone such as "asia-southeast1-b".
+	// No adapter has a default.
 	Location      string    `hcl:"location,optional"`
 	LocationRange hcl.Range `hcl:"location,attr_value_range"`
 	// Image is a provider-specific image ID, for a provider that cannot find
-	// an image from the os block. Only Contabo needs it.
+	// an image from the os block. No adapter in this release takes one; AWS
+	// and Google Cloud refuse it and use the os block.
 	Image      string    `hcl:"image,optional"`
 	ImageRange hcl.Range `hcl:"image,attr_value_range"`
 	OS         OS        `hcl:"os,block"`

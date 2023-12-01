@@ -254,10 +254,21 @@ func (e *Executor) infrastructure(ctx context.Context, ap *ApprovedPlan, ph plan
 		}
 		outputs[racName] = value
 	}
+	// A different server has a different host key, so its pin goes in the
+	// same write as its id. Only an id change drops it: a rerun of a plan that
+	// replaced the server finds the same id and verifies the key it pinned.
+	returned := len(outputs)
+	prev, err := e.Store.Outputs(ctx, p.Recipe.Name)
+	if err != nil {
+		return fail(err)
+	}
+	if id, ok := outputs["server.id"]; ok && prev["server.id"] != id {
+		outputs["server.host_key"] = ""
+	}
 	if err := e.Store.SetOutputs(ctx, p.Recipe.Name, outputs); err != nil {
 		return fail(err)
 	}
-	res.Detail = fmt.Sprintf("%d outputs", len(outputs))
+	res.Detail = fmt.Sprintf("%d outputs", returned)
 	rec.Status, rec.FinishedAt = state.PhaseSucceeded, e.Now()
 	return res, e.Store.RecordPhase(ctx, rec)
 }

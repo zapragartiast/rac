@@ -295,7 +295,7 @@ func TestDeployThenObserve(t *testing.T) {
 		t.Fatalf("deploy: exit %d", code)
 	}
 	for _, want := range []string{"Deploy key SHA256:", "ORDER #1  app.example.com", "webapp-production@1.0.0",
-		"opentofu 1.10.6, ansible 2.18.3", "applied  4 outputs", "host key pinned", "Evaluate", "16 derived checks, 1 explicit check", "READY"} {
+		"opentofu 1.10.6, ansible 2.18.3", "applied  3 outputs", "host key pinned", "Evaluate", "16 derived checks, 1 explicit check", "READY"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("deploy output lacks %q", want)
 		}

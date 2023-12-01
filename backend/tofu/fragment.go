@@ -42,10 +42,10 @@ type Fragment struct {
 	// keyed by RaC output name.
 	Exports map[string]string
 	// Owners maps every resource address the fragment declares, such as
-	// "hcloud_server.server", to the RaC resource it realises.
+	// "aws_instance.server", to the RaC resource it realises.
 	Owners map[string]string
 	// Env lists environment variables the provider needs, such as
-	// HCLOUD_TOKEN. Their values are never written to the workspace.
+	// GOOGLE_PROJECT. Their values are never written to the workspace.
 	Env []string
 }
 
@@ -62,16 +62,9 @@ type Inputs struct {
 type translator func(r model.Resource, in Inputs) (Fragment, error)
 
 var translators = map[string]translator{
-	"hetzner-server":      hetznerServer,
-	"digitalocean-server": digitaloceanServer,
-	"linode-server":       linodeServer,
-	"vultr-server":        vultrServer,
-	"gcp-server":          gcpServer,
-	"aws-server":          awsServer,
-	"contabo-server":      contaboServer,
-	"upcloud-server":      upcloudServer,
-	"exoscale-server":     exoscaleServer,
-	"cloudflare-dns":      cloudflareDNS,
+	"aws-server":     awsServer,
+	"gcp-server":     gcpServer,
+	"cloudflare-dns": cloudflareDNS,
 }
 
 // Workspace is a rendered workspace.
