@@ -341,7 +341,7 @@ make build
 
 ## Testing and development
 
-The module needs Go 1.26.0 or later and names Go 1.27.3 as its toolchain, both in `go.mod`. The toolchain line makes CI, and any build with `GOTOOLCHAIN=auto`, use a Go whose standard library has the security fixes up to 1.27.3, rather than the first 1.26 release. The Makefile holds every routine task:
+The module needs Go 1.26.0 or later and names Go 1.27.4 as its toolchain, both in `go.mod`. The toolchain line makes CI, and any build with `GOTOOLCHAIN=auto`, use a Go whose standard library has the security fixes up to 1.27.4, rather than the first 1.26 release. The Makefile holds every routine task:
 
 | Target | Runs |
 | --- | --- |

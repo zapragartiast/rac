@@ -3,7 +3,7 @@
 Describe an application's environment in one file. `rcp` provisions it, deploys the app and checks that it actually works, by driving the tools you already use: OpenTofu or Terraform, and Ansible.
 
 > [!WARNING]
-> **This is `1.0.0-alpha.1`.** `rcp deploy` and `rcp destroy` have run end to end only against stand-in tools, never against a real cloud provider. The Recipe language, the lock and the plan file can still change. Try it on something you can afford to lose. See [Status](#status) for what is proven and what is not.
+> **This is `1.0.0-alpha.2`.** `rcp deploy` and `rcp destroy` have run end to end only against stand-in tools, never against a real cloud provider. The Recipe language, the lock and the plan file can still change. Try it on something you can afford to lose. See [Status](#status) for what is proven and what is not.
 
 ## Why RaC
 
@@ -88,7 +88,7 @@ The ingredients (`domain`, `server`, `proxy`, `runtime`, `datastore`) say what t
 
 ### Build
 
-There are no binary releases yet. You need Go 1.26 or later and GNU make. `go.mod` names Go 1.27.3 as the toolchain, so an older Go downloads 1.27.3 the first time it builds `rcp`, unless you set `GOTOOLCHAIN=local`.
+There are no binary releases yet. You need Go 1.26 or later and GNU make. `go.mod` names Go 1.27.4 as the toolchain, so an older Go downloads 1.27.4 the first time it builds `rcp`, unless you set `GOTOOLCHAIN=local`.
 
 ```bash
 git clone https://github.com/zapragartiast/rac.git

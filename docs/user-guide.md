@@ -8,7 +8,7 @@ RaC is in alpha. `rcp deploy` has run end to end only against stand-in tools, ne
 
 You need:
 
-- **Go 1.26** and **GNU make**, to build `rcp` from source. An older Go than 1.27.3 downloads Go 1.27.3 the first time it builds, because `go.mod` names it as the toolchain; set `GOTOOLCHAIN=local` to build with your own.
+- **Go 1.26** and **GNU make**, to build `rcp` from source. An older Go than 1.27.4 downloads Go 1.27.4 the first time it builds, because `go.mod` names it as the toolchain; set `GOTOOLCHAIN=local` to build with your own.
 - **OpenTofu 1.8 or later**, or **Terraform 1.5 or later**, to create servers and DNS records.
 - **Ansible 2.16 or later**, which provides `ansible-playbook`, to configure the server.
 - **Credentials for your server provider**: an AWS account set up for the AWS CLI, or a Google Cloud project with credentials for the `gcloud` CLI. The section Choose a server provider lists what each one needs.

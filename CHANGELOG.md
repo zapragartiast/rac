@@ -6,6 +6,28 @@ Notable changes to RaC are recorded here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- **`go.mod` names Go 1.27.4 as the toolchain**, up from 1.27.3. Go 1.27.4 fixes
+  GO-2026-6859, a crash of the HTTP/1 server in `net/http` through a header race in
+  `MaxBytesReader`. `rcp` runs no HTTP server, but govulncheck reaches `net/http`
+  through the HTTP checks of `rcp evaluate`, so `make vuln` and CI failed on 1.27.3.
+
+## [1.0.0-alpha.2] - 2023-12-01
+
+Narrows the server providers to AWS and Google Cloud, so that the first deploys
+against a real provider have two adapters to prove instead of nine, and closes a gap
+in host key pinning. Like the versions before it, it has run only against stand-in
+tools, never against a real cloud provider.
+
+### Changed
+
+- **`rcp --help` groups its commands** under Recipe, Deployment, Observation and
+  Tooling, in the order of the workflow rather than alphabetically. Its first line
+  names the version, the commit it was built from (marked `-dirty` for a modified
+  tree), the Go version and the platform. Help is colored only on a terminal, and
+  never when `NO_COLOR` is set or `TERM` is `dumb`.
+
 ### Removed
 
 - **Server providers other than AWS and Google Cloud.** The Hetzner, DigitalOcean,
@@ -23,7 +45,7 @@ Notable changes to RaC are recorded here. The format follows
   every run of such a plan dropped the pin, so after a run that failed past Wait for host,
   the rerun accepted any key at the server's address and sent secrets and the forwarded
   SSH agent to it. The pin is now dropped only when OpenTofu returns a different server
-  id. From the source audit of 2026-11-17.
+  id. Found by a source audit.
 
 ## [1.0.0-alpha.1] - 2026-11-08
 
@@ -122,5 +144,6 @@ cloud provider. Treat this version as something to try, not to rely on.
 The full list is under
 [Known gaps](docs/technical-documentation.md#known-gaps).
 
+[1.0.0-alpha.2]: https://github.com/zapragartiast/rac/releases/tag/v1.0.0-alpha.2
 [1.0.0-alpha.1]: https://github.com/zapragartiast/rac/releases/tag/v1.0.0-alpha.1
 [1.0.0-alpha]: https://github.com/zapragartiast/rac/releases/tag/v1.0.0-alpha

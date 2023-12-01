@@ -29,7 +29,7 @@ var (
 // Version is this release of rcp. CHANGELOG.md and README.md name it too, and
 // TestVersion fails when they disagree. A build can still override it with
 // -ldflags "-X radiant/rac/internal/cli.Version=...".
-var Version = "1.0.0-alpha.1"
+var Version = "1.0.0-alpha.2"
 
 func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	root := &cobra.Command{
