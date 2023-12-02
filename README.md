@@ -177,7 +177,7 @@ When you are done, delete what you created. You type the deployment name to conf
 
 Never commit `.rac/`. It holds the state store, the deploy key and the OpenTofu workspace. `rcp` writes a `.gitignore` inside it that keeps git out, and refuses a `.rac` it did not make itself.
 
-The [user guide](docs/user-guide.md) walks through all of this, including the [credentials for each provider](docs/user-guide.md#choose-a-server-provider).
+New to RaC? The [tutorial](docs/tutorial.md) builds a Recipe from scratch, one block at a time. The [user guide](docs/user-guide.md) walks through all of this, including the [credentials for each provider](docs/user-guide.md#choose-a-server-provider).
 
 ## How it works
 
@@ -287,6 +287,8 @@ The full list is under [Known gaps](docs/technical-documentation.md#known-gaps).
 
 ## Documentation
 
+- [Tutorial](docs/tutorial.md): build your first Recipe step by step, without a cloud account until the last part.
+- [Examples](examples/README.md): ready-made Recipes for AWS and Google Cloud.
 - [User guide](docs/user-guide.md): write a Recipe, plan a change, deploy it and check it.
 - [Technical documentation](docs/technical-documentation.md): architecture, CLI reference, testing and known gaps.
 - [Changelog](CHANGELOG.md): what each version contains.

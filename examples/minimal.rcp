@@ -1,0 +1,50 @@
+# The smallest Recipe that serves a website: one server, a Node.js app and
+# NGINX in front of it. There is no domain block, so the app answers on the
+# server's IP address over plain HTTP, and no Cloudflare token is needed.
+# It is step 1 of docs/tutorial.md.
+recipe "minimal" {
+  version = "1.0.0"
+
+  server {
+    provider = "aws"
+    size     = "2cpu-4gb"
+    location = "ap-southeast-1"
+
+    os {
+      name    = "ubuntu"
+      version = "24.04"
+    }
+  }
+
+  proxy "nginx" {}
+
+  runtime "node" {
+    version = "22"
+  }
+
+  application "app" {
+    repository = "https://github.com/your-org/minimal.git"
+    ref        = "main"
+
+    build {
+      commands = ["npm ci"]
+    }
+
+    process "web" {
+      command = "node server.js"
+      port    = 3000
+    }
+
+    environment = {
+      NODE_ENV = "production"
+      PORT     = "3000"
+    }
+  }
+
+  evaluate {
+    http "home" {
+      path   = "/"
+      expect = 200
+    }
+  }
+}

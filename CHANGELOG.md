@@ -6,6 +6,12 @@ Notable changes to RaC are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A tutorial for new users**, `docs/tutorial.md`. It builds one Recipe in four steps, from one app to a domain with HTTPS, PostgreSQL, secrets, a worker and a schedule, with `validate` and `plan` output at each step, then deploys, checks and tears it down.
+- **Three more examples**, listed in `examples/README.md`: `minimal.rcp` (a website with no domain), `hello-rac.rcp` (the tutorial's Recipe) and `queue-worker.rcp` (a Google Cloud container worker with no website and an explicit `type`).
+- `TestExamplesRender` renders every example through the provider adapters and the playbooks, so an example that `deploy` would refuse fails the tests.
+
 ### Security
 
 - **`go.mod` names Go 1.27.4 as the toolchain**, up from 1.27.3. Go 1.27.4 fixes

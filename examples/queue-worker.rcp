@@ -1,0 +1,46 @@
+# A background worker with no website: no domain, no proxy and no open
+# application port. It runs a prebuilt container image on Google Cloud and
+# takes jobs from a Redis queue. The server type is set directly, because
+# no abstract size maps to 2 vCPU and 8 GB.
+recipe "queue-worker" {
+  version = "1.0.0"
+
+  server {
+    provider = "gcp"
+    type     = "e2-standard-2"
+    location = "asia-southeast1-b"
+
+    os {
+      name    = "ubuntu"
+      version = "24.04"
+    }
+  }
+
+  runtime "container" {
+    engine = "docker"
+  }
+
+  datastore "redis" {
+    version = "8"
+    role    = "queue"
+  }
+
+  application "jobs" {
+    image = "registry.example.com/company/jobs:2.0.1"
+
+    process "worker" {
+      command  = "jobs work"
+      replicas = 3
+    }
+
+    schedule "requeue-stuck" {
+      command = "jobs requeue --older-than 1h"
+      cron    = "*/15 * * * *"
+    }
+
+    environment = {
+      QUEUE_URL     = datastore.redis.url
+      SMTP_PASSWORD = secret("jobs/smtp")
+    }
+  }
+}

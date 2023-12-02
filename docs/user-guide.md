@@ -32,6 +32,8 @@ You only need `make tools` if you work on RaC itself. It installs the linters, n
 
 ## Write your first Recipe
 
+If this is your first Recipe, the [tutorial](tutorial.md) builds one step by step and explains each block. [`examples/`](../examples/README.md) has more Recipes to start from.
+
 A Recipe describes what your application needs. Copy `examples/webapp-production.rcp` to `recipe.rcp`, then change these values:
 
 1. The `recipe` name, which also names the deployment.

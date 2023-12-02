@@ -356,7 +356,7 @@ The module needs Go 1.26.0 or later and names Go 1.27.4 as its toolchain, both i
 
 `make golden` rewrites the golden files for Recipe diagnostics (`recipe/testdata/invalid/*.golden`) and for `recipe`, `resolve`, `backend/tofu` and `backend/ansible`. Review the diff after `make golden` before committing it.
 
-CI (`.github/workflows/ci.yml`) runs on every push to `main` and on every pull request. It checks that `go mod tidy -diff` is clean, then runs lint, nil analysis, the race-enabled tests, and `rcp validate` on every file in `examples/`.
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and on every pull request. It checks that `go mod tidy -diff` is clean, then runs lint, nil analysis, the race-enabled tests, and `rcp validate` on every file in `examples/`. `TestExamplesRender` in `plan/examples_test.go` goes further: it resolves every example, renders its infrastructure through the provider adapters, which apply the rules `validate` and `plan` skip, and renders each host playbook.
 
 At the time of writing, the test suite has 195 test functions across the packages, one of them a fuzz target. A local `go test ./...` run passed every package with a test file. The Ansible tests take about 30 seconds because they run `ansible-playbook`. The tests in `backend/ansible/real_test.go` and the real-playbook tests in `backend/ansible/unsafe_test.go` skip when `ansible-playbook` is not installed.
 
